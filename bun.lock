@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "verdigris",
+      "name": "graphl",
       "dependencies": {
         "mermaid": "^13.0.0",
       },
