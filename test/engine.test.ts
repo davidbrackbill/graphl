@@ -7,12 +7,12 @@ let seed = 20261224;
 const R = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n, pick = <T>(a: T[]) => a[R(a.length)];
 
 function program() {
-  const T = ["a", "b", "c", "d", "e"].slice(0, 3 + R(3)), L = [T.join(" >> ")];
+  const T = ["a", "b", "c", "d", "e"].slice(0, 3 + R(3)), L = [T.join(" | ")];
   const cond = (x: string) => pick([`${x}[fail]`, `${x}[yes]`, `${x}[no]`, `${x}[v == p & n < 3]`, `${x}[!v == p]`, `${x}[fail & why == slow]`, `${x}[{yes fail}]`, `${x}[pass]`, `${x}[> 3]`, `${x}[s.t]`, x, x]);
-  for (let k = 0; k < 2 + R(4); k++) L.push(pick([`${cond(pick(T))} >> ${pick(T)}`, `{${cond(pick(T))} ${cond(pick(T))}} >> ${pick(T)}`, `{${T[0]} ${pick(T)}}[pass] > 0 >> ${pick(T)}`, `grp = ${T[1]} >> x${k}`]));
+  for (let k = 0; k < 2 + R(4); k++) L.push(pick([`${cond(pick(T))} | ${pick(T)}`, `{${cond(pick(T))} ${cond(pick(T))}} | ${pick(T)}`, `{${T[0]} ${pick(T)}}[pass] > 0 | ${pick(T)}`, `grp = ${T[1]} | x${k}`]));
   for (const x of T) if (!R(2)) L.push(`${x}[rounds] = ${1 + R(3)}`);
   if (!R(4)) L.push(`{${T.slice(0, 3).join(" ")}}[running] < 2`);
-  if (!R(4)) L.push("fail >> alert"); if (!R(4)) L.push(`${pick(T)}[pass]@last >> late`); if (!R(5)) L.push(`${pick(T)} = ${pick(["yes", "fail", "7", '"echo"'])}`);
+  if (!R(4)) L.push("fail | alert"); if (!R(4)) L.push(`${pick(T)}[pass]@last | late`); if (!R(5)) L.push(`${pick(T)} = ${pick(["yes", "fail", "7", '"echo"'])}`);
   return L.join("\n");
 }
 const answers: G.Json[] = ["yes", "no", 2, 7, { v: "p", n: 1 }, { v: "q", n: 9 }, { why: "slow" }, { s: { t: 1 } }, [1, "yes"]];
@@ -42,6 +42,6 @@ test("the typed engine agrees with the old one on random graphs", () => {
 });
 
 test("mistakes in a program give the same messages", () => {
-  for (const s of ["a >> ", "a + b", "a >> b[fail]", "a[retries] = 2", "a[state] = pass\na >> b", "a[x >= 3] >> b", "a b", "x = y >> z\nx = q", "a >> b\nx[pass]@first >> b", "a = b >> a", "fail >> a", '"x" >> a', "a >> b\na = pass\na = fail"])
+  for (const s of ["a | ", "a + b", "a | b[fail]", "a[retries] = 2", "a[state] = pass\na | b", "a[x >= 3] | b", "a b", "x = y | z\nx = q", "a | b\nx[pass]@first | b", "a = b | a", "fail | a", '"x" | a', "a | b\na = pass\na = fail"])
     expect(attempt(() => (G.load(s), 1))).toEqual(attempt(() => (Old.load(s), 1)));
 });

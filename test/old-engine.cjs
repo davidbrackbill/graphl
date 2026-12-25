@@ -1,16 +1,16 @@
 /* A small language for graphs of tasks.
 
      line    =  chain | assign | rule
-     chain   =  expr >> expr >> ...          a >> b means b starts once a passes
+     chain   =  expr | expr | ...          a | b means b starts once a passes
      assign  =  task = "command" | task = pass, fail, a word or a number
              |  name = expr | name = chain | task[name] = value
      rule    =  a true/false expr on its own line; it holds for the whole run
-     a >> b is also "otherwise": if a's answer matched one of its conditional edges, it takes that one instead.
-     a[pass] >> b is taken on every pass.
+     a | b is also "otherwise": if a's answer matched one of its conditional edges, it takes that one instead.
+     a[pass] | b is taken on every pass.
      expr    =  { }  .  :  [ ]  *  &  -  ==  >  <  ?
      [ ]     =  a state, a word, a number, > 3, field, field == x, a.b < 3, !test, test & test, {test test}
 
-   A state on the left of >> means any task in it: fail >> alert is "if anything fails". It watches every task
+   A state on the left of | means any task in it: fail | alert is "if anything fails". It watches every task
    except its own target, what follows that, and the targets of other lines like it.
 
    x@last asks x of the run before, x@12 of run 12, x@"2026-12-20" of the run for that day.
@@ -24,7 +24,7 @@ const Graph = (() => {
   const values = xs => ({ kind: "values", items: [...new Set(xs)] });
 
   // ---------- read ----------
-  const HINT = { "+": "use {a b} to join sets", "|": "there is no | here", "(": "group with { } instead", ")": "group with { } instead", "->": "use >> for edges", "=>": "use >> for edges", "^": "use : for the whole chain, as in a: or :a" };
+  const HINT = { "+": "use {a b} to join sets", ">>": "use | for edges", "||": "for or, use { } as in a[{x y}]", "(": "group with { } instead", ")": "group with { } instead", "->": "use | for edges", "=>": "use | for edges", "^": "use : for the whole chain, as in a: or :a" };
   function lex(src) {
     const out = []; let i = 0, line = 1, fresh = true, sp = true;
     while (i < src.length) {
@@ -32,8 +32,8 @@ const Graph = (() => {
       if ((m = /^\n/.exec(s))) { line++; fresh = sp = true; }
       else if ((m = /^(\s+?|\/\/[^\n]*)/.exec(s))) sp = true;
       else {
-        const bad = /^(->|=>|[+|()^])/.exec(s);
-        m = /^[A-Za-z_]\w*/.exec(s) || /^\d+(\.\d+)?/.exec(s) || /^"(?:[^"\\\n]|\\.)*"/.exec(s) || /^(>>|==|[=<>{}\[\].:*&?!@-])/.exec(s);
+        const bad = /^(->|=>|>>|\|\||[+()^])/.exec(s);
+        m = /^[A-Za-z_]\w*/.exec(s) || /^\d+(\.\d+)?/.exec(s) || /^"(?:[^"\\\n]|\\.)*"/.exec(s) || /^(==|[|=<>{}\[\].:*&?!@-])/.exec(s);
         if (bad || !m) throw Error(`Line ${line}: ${bad ? HINT[bad[0]] : `unexpected ${s[0]}`}`);
         const v = m[0], t = /^[A-Za-z_]/.test(v) ? "name" : /^\d/.test(v) ? "num" : v[0] === '"' ? "text" : v;
         out.push({ t, v, line, fresh, sp }); fresh = sp = false;
@@ -54,7 +54,7 @@ const Graph = (() => {
       const k = eat("num") || eat("text") || eat("name") || fail("expected a number, a word or \"text\"");
       return k.t === "num" ? +k.v : k.t === "text" ? k.v.slice(1, -1).replace(/\\(.)/g, "$1") : k.v;
     };
-    const bracket = a => { const e = tests(a); want("]"); return e; };
+    const bracket = a => { const e = tests(a); if (at("|")) fail("for or, use { } as in a[{x y}]"); want("]"); return e; };
     // [x & y] is [x][y]. "fail" goes first, so [fail & reason == x] and [reason == x & fail] agree.
     const put = (e, a) => e === null ? a : Array.isArray(e) ? e.map(x => put(x, a)) : { ...e, a: put(e.a, a), ...(e.keep ? { keep: put(e.keep, a) } : {}), ...(e.op === "any" ? { items: put(e.items, a) } : {}) };
     const tests = a => {
@@ -127,7 +127,7 @@ const Graph = (() => {
       if (c !== "==") fail("expected a number");
       return { op: "same", a, b: sum() };
     };
-    const end = () => { if (toks[p]) fail(at("=") ? "= can only set name[table] or name, on its own line" : at(">>") ? "edges can't go inside an expression" : "didn't expect this here"); };
+    const end = () => { if (toks[p]) fail(at("=") ? "= can only set name[table] or name, on its own line" : at("|") ? "edges can't go inside an expression" : "didn't expect this here"); };
     const only = (...ts) => at(...ts) && !toks[p + 1];
     return { at, eat, fail, value, expr, end, only };
   }
@@ -221,7 +221,7 @@ const Graph = (() => {
       case "else": return [e.v];
       case "at": return [];
       case "set": return e.items.flatMap(x => mentioned(g, x, busy));
-      case "next": case "prev": case "?": throw Error("the left of >> must name its tasks, without . : or ?");
+      case "next": case "prev": case "?": throw Error("the left of | must name its tasks, without . : or ?");
       case "&": case "-": case "same": return [...mentioned(g, e.a, busy), ...mentioned(g, e.b, busy)];
       default: return mentioned(g, e.a, busy);
     }
@@ -243,7 +243,7 @@ const Graph = (() => {
     const toks = lex(src), lines = []; let depth = 0;
     toks.forEach((k, i) => {
       const prev = toks[i - 1]?.t;
-      if (!i || k.fresh && depth <= 0 && k.t !== ">>" && prev !== ">>" && prev !== "=") lines.push([]);
+      if (!i || k.fresh && depth <= 0 && k.t !== "|" && prev !== "|" && prev !== "=") lines.push([]);
       if ("{[".includes(k.t)) depth++; if ("}]".includes(k.t)) depth--;
       lines.at(-1).push(k);
     });
@@ -257,29 +257,29 @@ const Graph = (() => {
         case "name": return STATES.includes(e.v) ? setOf([]) : e;
         case "set": return { op: "set", items: e.items.map(strip) };
         case "&": case "-": case "same": return e.op !== "same" && fixed(g, e) ? e : { op: "set", items: [strip(e.a), strip(e.b)] };
-        case "next": case "prev": case "?": throw Error("the left of >> must name its tasks, without . : or ?");
+        case "next": case "prev": case "?": throw Error("the left of | must name its tasks, without . : or ?");
         default: return strip(e.a);
       }
     };
     for (const ts of lines) on(ts[0].line, () => {
       const P = parser(ts), first = P.expr(), line = ts[0].line;
-      const chain = head => { const parts = [head]; while (P.eat(">>")) parts.push(P.expr()); P.end(); chains.push({ line, parts }); return parts; };
+      const chain = head => { const parts = [head]; while (P.eat("|")) parts.push(P.expr()); P.end(); chains.push({ line, parts }); return parts; };
       if (P.eat("=")) {
         if (first.op === "look") {
           if (first.path.length > 1) throw Error("a value you set has a plain name, without dots");
-          if (["state", "result", "retries", "fails"].includes(first.path[0])) throw Error(first.path[0] === "retries" ? "a retry is a loop: a[fail] >> a, with a[rounds] = 3" : "to skip a task and use an answer, write a = pass, a = fail or a = word");
+          if (["state", "result", "retries", "fails"].includes(first.path[0])) throw Error(first.path[0] === "retries" ? "a retry is a loop: a[fail] | a, with a[rounds] = 3" : "to skip a task and use an answer, write a = pass, a = fail or a = word");
           const v = P.value(); P.end(); sets.push({ line, to: first.a, table: first.path[0], v }); }
         else if (first.op === "name") {
           if (STATES.includes(first.v)) throw Error(`"${first.v}" is a state, so it can't be reassigned`);
           if (g.names.has(first.v)) throw Error(`${first.v} is named twice`);
           if (P.only("num") || P.only("text")) { const cmd = P.only("text"), v = P.value(); does.push({ line, n: first.v, how: cmd ? { run: v } : { is: v } }); return; }
           const e = P.expr();
-          if (e.op === "name" && !P.at(">>")) { P.end(); does.push({ line, n: first.v, how: { is: e.v }, e }); return; }
-          if (P.at(">>")) { const parts = chain(e); g.groups.set(first.v, parts); g.names.set(first.v, { op: "set", items: parts.map(strip) }); }
+          if (e.op === "name" && !P.at("|")) { P.end(); does.push({ line, n: first.v, how: { is: e.v }, e }); return; }
+          if (P.at("|")) { const parts = chain(e); g.groups.set(first.v, parts); g.names.set(first.v, { op: "set", items: parts.map(strip) }); }
           else { P.end(); g.names.set(first.v, e); }
         } else P.fail("= can only set name[table] or name");
-      } else if (P.at(">>")) chain(first);
-      else { P.end(); if (!["*", "count", "same"].includes(first.op)) throw Error("a line needs >> or =, or must be true or false, as in {a b}[running] < 2"); g.rules.push({ line, e: first, text: ts.map((k, i) => (i && k.sp ? " " : "") + k.v).join("") }); }
+      } else if (P.at("|")) chain(first);
+      else { P.end(); if (!["*", "count", "same"].includes(first.op)) throw Error("a line needs | or =, or must be true or false, as in {a b}[running] < 2"); g.rules.push({ line, e: first, text: ts.map((k, i) => (i && k.sp ? " " : "") + k.v).join("") }); }
     });
     for (const s of sets) if (!g.tables.has(s.table)) g.tables.set(s.table, new Map());
 
@@ -301,9 +301,9 @@ const Graph = (() => {
     const watch = (e, all) => Array.isArray(e) ? e.map(x => watch(x, all)) : !stateful(e) ? e
       : e.op === "name" ? STATES.includes(e.v) ? { op: "look", a: setOf(all), path: [e.v] } : watch(g.names.get(e.v), all) : Object.fromEntries(Object.entries(e).map(([k, v]) => [k, v && typeof v === "object" ? watch(v, all) : v]));
     const wired = chains.map(c => on(c.line, () => c.parts.slice(1).map((to, i) => {
-      if (!fixed(g, to)) throw Error("the right of >> must be plain tasks. Put a condition on its own line, as in check[failed] >> alert");
+      if (!fixed(g, to)) throw Error("the right of | must be plain tasks. Put a condition on its own line, as in check[failed] | alert");
       const plain = fixed(g, c.parts[i]), from = plain || c.parts[i].op !== "set" ? c.parts[i] : { op: "set", items: c.parts[i].items.flatMap(x => fixed(g, x) ? ends(x, true).map(v => ({ op: "else", v })) : [x]) }, froms = plain ? ends(from, true) : [...new Set(mentioned(g, from))];
-      if (!froms.length && !stateful(from) && !runsIn(from).length) throw Error("the left of >> must name at least one task");
+      if (!froms.length && !stateful(from) && !runsIn(from).length) throw Error("the left of | must name at least one task");
       return { from, plain, froms, tos: ends(to, false) };
     })));
 
@@ -619,7 +619,7 @@ const Graph = (() => {
       `  next = ${top1 > 1 ? Array.from({ length: top1 - 1 }, (_, i) => `round_${i + 1} -> round_${i + 2}`).join(" + ") : "none -> none"}`, "}",
       "fact first { all t: Task | t.state = waiting and t.said = nothing and t.round = round_1 }",
       ...(past.length ? ["// Another run can have ended any way at all", "fact other_runs {", ...past.map(p => `  all t: Task | (t.${p.st} = pass and t.${p.sd} in t.pass_says) or (t.${p.st} = fail and t.${p.sd} in t.fail_says) or (t.${p.st} in (skipped + blocked) and t.${p.sd} = nothing)`), "}"] : []), "",
-      "// Tasks whose answer matched a conditional edge, so a plain >> isn't taken", `fun taken: set Task { ${join(hits)} }`,
+      "// Tasks whose answer matched a conditional edge, so a plain | isn't taken", `fun taken: set Task { ${join(hits)} }`,
       "pred over[ts: set Task] { no ts & state.(waiting + running) }", "pred ready[t: Task] {", ...ready, "}", `pred bad[t: Task] { ${bad.join("\n  or ") || "some none"} }`, ...pend, ...rules,
       "pred settles[t: Task] { t.state = waiting and not ready[t] and over[t.parents] }",
       `pred starts[t: Task] { t.state = waiting and ready[t]${loops.map((l, i) => ` and not (pend_${i + 1} and t in ${team(l.all)})`).join("")}${held} }`,

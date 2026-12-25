@@ -39,38 +39,38 @@ test("part of a run can be run again", async () => {
 }, 20000);
 
 test("a killed runner leaves nothing behind after a resume", async () => {
-  put("k.graph", 'a >> b\na = "echo start >> k.txt; sleep 2; echo end >> k.txt"');
+  put("k.graph", 'a | b\na = "echo start >> k.txt; sleep 2; echo end >> k.txt"');
   const p = spawn(["run", "k.graph", "--quiet"]); await until(() => read("k.txt").includes("start")); p.kill("SIGKILL"); await p.exited;
   expect((await go(["resume", "k.graph"])).out).toContain("Stopped a, left over"); expect(read("k.txt").trim().split("\n")).toEqual(["start", "start", "end"]);
 }, 20000);
 
 test("overlapping runs queue", async () => {
-  put("o.graph", 'a >> b\na = "sleep 0.3; echo $RUN_FOR >> o.txt"\n{running waiting}@last == 0 >> a');
+  put("o.graph", 'a | b\na = "sleep 0.3; echo $RUN_FOR >> o.txt"\n{running waiting}@last == 0 | a');
   const all = []; for (const i of ["1", "2", "3", "4", "5"]) { all.push(spawn(["run", "o.graph", "--for", i, "--quiet"]).exited); await until(() => existsSync(join(dir, "runs/o")) && readdirSync(join(dir, "runs/o")).length === +i); }
   expect(await Promise.all(all)).toEqual([0, 0, 0, 0, 0]); expect(read("o.txt").trim().split("\n")).toEqual(["1", "2", "3", "4", "5"]);
 }, 20000);
 
 test("backoff", async () => {
   for (const [b, waits] of [['"0.1s"', "0.1 0.1 0.1"], ['{linear "0.1s"}', "0.1 0.2 0.3"], ['{exponential "0.1s" "0.3s"}', "0.1 0.2 0.3"]]) {
-    put("b.graph", `a[fail] >> a\na[rounds] = 4\na[backoff] = ${b}\na = "exit 1"`);
+    put("b.graph", `a[fail] | a\na[rounds] = 4\na[backoff] = ${b}\na = "exit 1"`);
     expect([...(await go(["run", "b.graph"])).out.matchAll(/([\d.]+)s before/g)].map(m => m[1]).join(" ")).toBe(waits);
   }
 }, 20000);
 
 test("a failure's answer picks the path", async () => {
-  put("f.graph", 'a[timeout] = "0.2s"\na = "sleep 5"\na[fail & reason == timeout] >> big\na[reason == exit & fail] >> look');
+  put("f.graph", 'a[timeout] = "0.2s"\na = "sleep 5"\na[fail & reason == timeout] | big\na[reason == exit & fail] | look');
   await go(["run", "f.graph"]); expect(last("f").state).toMatchObject({ a: "fail", big: "pass", look: "skipped" });
 }, 20000);
 
 test("bad input is explained", async () => {
-  put("bad.graph", 'a >> b\na[backoff] = {often "1s"}'); expect((await go(["run", "bad.graph"])).err).toContain("backoff is a time");
-  put("bad.graph", 'a >> b\na[cron] = "61 * * * *"'); expect((await go(["run", "bad.graph"])).err).toContain("out of range");
+  put("bad.graph", 'a | b\na[backoff] = {often "1s"}'); expect((await go(["run", "bad.graph"])).err).toContain("backoff is a time");
+  put("bad.graph", 'a | b\na[cron] = "61 * * * *"'); expect((await go(["run", "bad.graph"])).err).toContain("out of range");
   expect((await go(["again", "ci.graph", "nope"])).err).toContain('no task or name "nope"');
 }, 20000);
 
 test("the daemon starts, resumes and shows runs, and can be restarted mid-run", async () => {
   mkdirSync(join(dir, "d/inbox"), { recursive: true });
-  put("d/w.graph", 'read >> store\nread = "sleep 1.5; cat \\"$RUN_FOR\\""\nread[watch] = "inbox/*.csv"'); put("d/broken.graph", "a >>"); put("d/inbox/one.csv", "7\n");
+  put("d/w.graph", 'read | store\nread = "sleep 1.5; cat \\"$RUN_FOR\\""\nread[watch] = "inbox/*.csv"'); put("d/broken.graph", "a |"); put("d/inbox/one.csv", "7\n");
   const port = "45" + String(100 + (process.pid % 800)), url = `http://localhost:${port}`, w = () => existsSync(join(dir, "d/runs/w")) ? readdirSync(join(dir, "d/runs/w")).sort().flatMap(x => { try { return [JSON.parse(readFileSync(join(dir, "d/runs/w", x, "state.json"), "utf8"))]; } catch { return []; } }) : [];
   let d = spawn(["serve", "d", "--port", port]);
   await until(() => w().some(r => r.state.read === "running")); d.kill("SIGKILL"); await d.exited;       // the run carries on without it

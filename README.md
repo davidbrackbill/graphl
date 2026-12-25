@@ -3,12 +3,12 @@
 Describe a job as a graph, check every possible run of it, run it on one machine and watch it.
 
 ```text
-check_ci[status == broken] >> patch >> test >> review
-{test[fail] review[verdict == reject]} >> patch
+check_ci[status == broken] | patch | test | review
+{test[fail] review[verdict == reject]} | patch
 patch[rounds] = 3
 
-review[verdict == approve & risk < 4] >> merge
-{review fail} >> tell_me
+review[verdict == approve & risk < 4] | merge
+{review fail} | tell_me
 ```
 
 ![A run that took three rounds](example-run.svg)
@@ -44,27 +44,27 @@ The playground is in `playground/`. `bun run playground` builds the engine and c
 
 | Write | Meaning |
 |---|---|
-| `a >> b` | b starts once a passes, unless its answer matched a conditional edge: then it is "otherwise" |
-| `a[pass] >> b` | b starts on every pass, whatever a answered |
-| `a[fail] >> b` | b starts if a fails |
-| `a[approve] >> b` | a answered `approve` |
-| `a[< 80] >> b` | a answered a number under 80 |
-| `a[score > 80] >> b`, `a[s.sec < 50]` | A field in a's JSON answer |
-| `a[approved] >> b` | The field is there, and isn't false or empty |
+| `a \| b` | b starts once a passes, unless its answer matched a conditional edge: then it is "otherwise" |
+| `a[pass] \| b` | b starts on every pass, whatever a answered |
+| `a[fail] \| b` | b starts if a fails |
+| `a[approve] \| b` | a answered `approve` |
+| `a[< 80] \| b` | a answered a number under 80 |
+| `a[score > 80] \| b`, `a[s.sec < 50]` | A field in a's JSON answer |
+| `a[approved] \| b` | The field is there, and isn't false or empty |
 | `a[x & y]`, `{a[x] b[y]}`, `a[{x y}]`, `a[!x]` | And, or, or, not |
-| `fail >> b` | Anything failed (except b, and what follows it) |
+| `fail \| b` | Anything failed (except b, and what follows it) |
 | `*{a b}[pass]`, `{a b c}[approve] > 1` | All of them; at least two |
 | `a = "command"` | What a does. With nothing set, it just passes |
 | `a = pass`, `fail`, `word`, `72` | Don't run it, use this answer |
 | An edge back to an earlier task | Go round again from there |
 | `a[rounds] = 3` | At most three times in all |
-| `etl = a >> b`, `jobs = {a b}` | Name a chain or a set |
+| `etl = a \| b`, `jobs = {a b}` | Name a chain or a set |
 | `{a b c}[running] < 3` | On its own line, a limit |
 | `a[fail & reason == timeout]` | a failed, and its answer says why |
 | `a[timeout] = "10m"` | The runner stops it after that, with the answer `{"reason": "timeout"}` |
 | `a[backoff] = "5m"` | Wait before running it again. `{linear "1m"}` waits 1m, 2m, 3m; `{exponential "1m" "30m"}` waits 1m, 2m, 4m, up to 30m |
-| `load[pass]@last >> load` | A question about the run before. `x@12` asks run 12, `x@"2026-12-20"` the run for that day |
-| `{running waiting}@last == 0 >> a` | Don't start until the run before is over |
+| `load[pass]@last \| load` | A question about the run before. `x@12` asks run 12, `x@"2026-12-20"` the run for that day |
+| `{running waiting}@last == 0 \| a` | Don't start until the run before is over |
 | `a[cron] = "0 6 * * *"` | With `grpl serve`: a run at each time. After a gap, only the latest one missed |
 | `a[watch] = "inbox/*.csv"` | With `grpl serve`: a run for each new file, once |
 | `a. .a a: :a ?` | Next, previous, all after, all before, "which tasks?" (for queries) |

@@ -3,7 +3,7 @@ import { type Compare, type Expr, type Filter, type Value, isFilter } from "./ty
 // Stands for "whatever this bracket is attached to" until the bracket is complete.
 const HERE: Expr = { op: "?" };
 
-const HINT: Record<string, string> = { "+": "use {a b} to join sets", "|": "there is no | here", "(": "group with { } instead", ")": "group with { } instead", "->": "use >> for edges", "=>": "use >> for edges", "^": "use : for the whole chain, as in a: or :a" };
+const HINT: Record<string, string> = { "+": "use {a b} to join sets", ">>": "use | for edges", "||": "for or, use { } as in a[{x y}]", "(": "group with { } instead", ")": "group with { } instead", "->": "use | for edges", "=>": "use | for edges", "^": "use : for the whole chain, as in a: or :a" };
 export interface Token { t: string; v: string; line: number; fresh: boolean; sp: boolean }
 
 export function lex(src: string, line = 1): Token[] {
@@ -13,8 +13,8 @@ export function lex(src: string, line = 1): Token[] {
     if ((m = /^\n/.exec(s))) { line++; fresh = sp = true; }
     else if ((m = /^(\s+?|\/\/[^\n]*)/.exec(s))) sp = true;
     else {
-      const bad = /^(->|=>|[+|()^])/.exec(s);
-      m = /^[A-Za-z_]\w*/.exec(s) || /^\d+(\.\d+)?/.exec(s) || /^"(?:[^"\\\n]|\\.)*"/.exec(s) || /^(>>|==|[=<>{}\[\].:*&?!@-])/.exec(s);
+      const bad = /^(->|=>|>>|\|\||[+()^])/.exec(s);
+      m = /^[A-Za-z_]\w*/.exec(s) || /^\d+(\.\d+)?/.exec(s) || /^"(?:[^"\\\n]|\\.)*"/.exec(s) || /^(==|[|=<>{}\[\].:*&?!@-])/.exec(s);
       if (bad || !m) throw Error(`Line ${line}: ${bad ? HINT[bad[0]] : `unexpected ${s[0]}`}`);
       const v = m[0], t = /^[A-Za-z_]/.test(v) ? "name" : /^\d/.test(v) ? "num" : v[0] === '"' ? "text" : v;
       out.push({ t, v, line, fresh, sp }); fresh = sp = false;
@@ -35,7 +35,7 @@ export function parser(toks: Token[]) {
     const k = eat("num") || eat("text") || eat("name") || fail("expected a number, a word or \"text\"");
     return k.t === "num" ? +k.v : k.t === "text" ? k.v.slice(1, -1).replace(/\\(.)/g, "$1") : k.v;
   };
-  const bracket = (a: Expr): Expr => { const e = tests(a); want("]"); return e; };
+  const bracket = (a: Expr): Expr => { const e = tests(a); if (at("|")) fail("for or, use { } as in a[{x y}]"); want("]"); return e; };
   // [x & y] is [x][y]. "fail" goes first, so [fail & reason == x] and [reason == x & fail] agree.
   const put = (e: Filter, a: Expr): Filter => {              // the same filter, on something else
     const base = e.a === HERE ? a : put(e.a as Filter, a);
@@ -111,7 +111,7 @@ export function parser(toks: Token[]) {
     if (c !== "==") fail("expected a number");
     return { op: "same", a, b: sum() };
   };
-  const end = () => { if (toks[p]) fail(at("=") ? "= can only set name[table] or name, on its own line" : at(">>") ? "edges can't go inside an expression" : "didn't expect this here"); };
+  const end = () => { if (toks[p]) fail(at("=") ? "= can only set name[table] or name, on its own line" : at("|") ? "edges can't go inside an expression" : "didn't expect this here"); };
   const only = (...ts: string[]) => at(...ts) && !toks[p + 1];
   return { at, eat, fail, value, expr, end, only };
 }

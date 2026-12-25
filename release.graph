@@ -2,27 +2,27 @@
 checks = {lint coverage scan}
 votes = {ann bob cy}
 
-setup >> build >> checks
-*checks[pass] >> votes
+setup | build | checks
+*checks[pass] | votes
 {lint coverage scan ann bob cy}[running] < 3
 
 // Two approvals are enough. Two rejections stop it
-votes[approve] > 1 >> size
-votes[reject] > 1 >> rework
+votes[approve] > 1 | size
+votes[reject] > 1 | rework
 
 // Low coverage doesn't stop the release, it opens a ticket
-coverage[< 80] >> ticket
+coverage[< 80] | ticket
 
 // One answer picks the path
-size[small] >> ship_now
-size[large] >> canary
-{ship_now canary}[pass] >> announce
+size[small] | ship_now
+size[large] | canary
+{ship_now canary}[pass] | announce
 
 // A flaky task tries again by itself
-scan[fail] >> scan
+scan[fail] | scan
 scan[rounds] = 3
 
 // Clean up, whatever happened
 over = {pass fail skipped blocked}
-setup >> cleanup
-*{build size rework ship_now canary announce}[over] >> cleanup
+setup | cleanup
+*{build size rework ship_now canary announce}[over] | cleanup

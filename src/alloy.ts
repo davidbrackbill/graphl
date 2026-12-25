@@ -139,7 +139,7 @@ export function alloy(g: Graph, ask = ""): string {
     `  next = ${top1 > 1 ? Array.from({ length: top1 - 1 }, (_, i) => `round_${i + 1} -> round_${i + 2}`).join(" + ") : "none -> none"}`, "}",
     "fact first { all t: Task | t.state = waiting and t.said = nothing and t.round = round_1 }",
     ...(past.length ? ["// Another run can have ended any way at all", "fact other_runs {", ...past.map(p => `  all t: Task | (t.${p.st} = pass and t.${p.sd} in t.pass_says) or (t.${p.st} = fail and t.${p.sd} in t.fail_says) or (t.${p.st} in (skipped + blocked) and t.${p.sd} = nothing)`), "}"] : []), "",
-    "// Tasks whose answer matched a conditional edge, so a plain >> isn't taken", `fun taken: set Task { ${join(hits)} }`,
+    "// Tasks whose answer matched a conditional edge, so a plain | isn't taken", `fun taken: set Task { ${join(hits)} }`,
     "pred over[ts: set Task] { no ts & state.(waiting + running) }", "pred ready[t: Task] {", ...ready, "}", `pred bad[t: Task] { ${bad.join("\n  or ") || "some none"} }`, ...pend, ...rules,
     "pred settles[t: Task] { t.state = waiting and not ready[t] and over[t.parents] }",
     `pred starts[t: Task] { t.state = waiting and ready[t]${loops.map((l, i) => ` and not (pend_${i + 1} and t in ${team(l.all)})`).join("")}${held} }`,

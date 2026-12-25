@@ -95,58 +95,58 @@ h3{margin:24px 0 0;font-size:17px}
 {
 const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
 const EX = {
- "Fix a broken build": [`check_ci[status == broken] >> patch >> test >> review
+ "Fix a broken build": [`check_ci[status == broken] | patch | test | review
 
 // Go round again, at most three times in all
-{test[fail] review[verdict == reject]} >> patch
+{test[fail] review[verdict == reject]} | patch
 patch[rounds] = 3
 
 // Low-risk approvals merge. Anything else needs a person
-review[verdict == approve & risk < 4] >> merge
-{review fail} >> tell_me`, [".merge[!pass]", "{fail blocked}", "? & ?:", "review[verdict]"], { check_ci: '{"status": "broken"}', test: "fail, pass", review: '{"verdict": "reject"}, {"verdict": "approve", "risk": 2}' }],
- "Pick a path by answer": [`ticket >> sort
-sort[bug] >> fix
-sort[question] >> reply
-sort[{spam duplicate}] >> close
+review[verdict == approve & risk < 4] | merge
+{review fail} | tell_me`, [".merge[!pass]", "{fail blocked}", "? & ?:", "review[verdict]"], { check_ci: '{"status": "broken"}', test: "fail, pass", review: '{"verdict": "reject"}, {"verdict": "approve", "risk": 2}' }],
+ "Pick a path by answer": [`ticket | sort
+sort[bug] | fix
+sort[question] | reply
+sort[{spam duplicate}] | close
 
 // Any other answer
-sort >> ask_a_person`, ["sort[bug]", "skipped", "sort.", ".close"], { sort: "bug" }],
- "Two votes out of three": [`build >> {ann bob cy}
-{ann bob cy}[approve] > 1 >> publish
-{ann bob cy}[reject] > 1 >> rework`, [".publish[approve]", "*.publish[approve]", ".? == .publish", "skipped"], { ann: "approve", bob: "reject", cy: "approve" }],
- "Numbers": [`build >> coverage
+sort | ask_a_person`, ["sort[bug]", "skipped", "sort.", ".close"], { sort: "bug" }],
+ "Two votes out of three": [`build | {ann bob cy}
+{ann bob cy}[approve] > 1 | publish
+{ann bob cy}[reject] > 1 | rework`, [".publish[approve]", "*.publish[approve]", ".? == .publish", "skipped"], { ann: "approve", bob: "reject", cy: "approve" }],
+ "Numbers": [`build | coverage
 
 // Low coverage opens a ticket, but doesn't stop the release
-coverage[< 80] >> ticket
-coverage[pass] >> release
+coverage[< 80] | ticket
+coverage[pass] | release
 
 coverage = 72`, ["?[< 80]", "?[!< 80]", "release", ":release"], {}],
  "Name a chain": [`// Use a chain as one piece. Prefixes keep names apart
-etl = etl_get >> etl_clean >> etl_load
-ml = ml_clean >> ml_train
+etl = etl_get | etl_clean | etl_load
+ml = ml_clean | ml_train
 
-start >> etl >> ml >> report
-fail >> alert`, ["etl", "ml[!pass]", "etl - etl.", ":ml & etl"], {}],
+start | etl | ml | report
+fail | alert`, ["etl", "ml[!pass]", "etl - etl.", ":ml & etl"], {}],
  "Limit how many run": [`// Never more than two at once
-start >> {a b c d} >> finish
+start | {a b c d} | finish
 {a b c d}[running] < 3
 
 d[owner] = ana`, ["running", "{running waiting} == 0", ".finish[!pass]", "?[owner == ana]"], {}],
- "Always clean up": [`create >> train >> score >> report
+ "Always clean up": [`create | train | score | report
 
 // Clean up once both are over, whatever happened
 over = {pass fail skipped blocked}
-create >> remove
-*{train score}[over] >> remove`, ["{train score}[over]", "create & :remove", ".remove", "?. == 0"], { train: "fail" }],
- "Code dependencies": [`app >> {auth cart search}
-{auth cart} >> db
-search >> index >> db
-app >> db
+create | remove
+*{train score}[over] | remove`, ["{train score}[over]", "create & :remove", ".remove", "?. == 0"], { train: "fail" }],
+ "Code dependencies": [`app | {auth cart search}
+{auth cart} | db
+search | index | db
+app | db
 
 {auth cart}[owner] = ana
 {db index}[owner] = ben`, [":db[owner == ana]", "?. & ?.:", "app: & :db", "? & ?:"], {}],
 };
-const REF = [["a >> b","b starts when a passes, unless a's answer took a conditional edge"],["a[pass] >> b","On every pass, whatever a answered"],["a[fail] >> b","When a fails"],["a[fail & reason == slow] >> b","When a fails, and its answer says why"],["a[approve] >> b","When a answers approve"],["a[< 80] >> b","When a answers a number under 80"],["a[score > 80]   a[x.y == z]","A field of a's JSON answer"],["a[done] >> b","The field is there, and isn't false or empty"],["a[x & y]   a[{x y}]   a[!x]","And, or, not"],["fail >> b","If anything fails"],["{a b}","A set of tasks"],["*{a b}[pass]","Are they all?"],["{a b c}[yes] > 1","How many"],["b[fail] >> a","If a was written first: go again from a"],["a[rounds] = 3","At most three times in all"],["a = \"command\"","What the runner should run. This page only pretends"],["a = pass   a = fail   a = word","Use this answer instead of running it"],["name = {a b}   name = a >> b","Name a set or a chain"],["{a b}[running] < 2","On its own line, a limit"],["x@last   x@12","The same question about the run before, or run 12. For the runner: this page keeps no history"],["a[backoff] = {exponential \"1m\"}","For the runner: wait 1m, 2m, 4m before going again. Also linear, or just \"5m\""],["a[owner] = ana","Any other value, for conditions, queries or the runner"],["a.   .a   a:   :a","Next, previous, everything after, everything before"],["a & b   a - b","In both; in a but not b"],["?","Which tasks make this true?"]];
+const REF = [["a | b","b starts when a passes, unless a's answer took a conditional edge"],["a[pass] | b","On every pass, whatever a answered"],["a[fail] | b","When a fails"],["a[fail & reason == slow] | b","When a fails, and its answer says why"],["a[approve] | b","When a answers approve"],["a[< 80] | b","When a answers a number under 80"],["a[score > 80]   a[x.y == z]","A field of a's JSON answer"],["a[done] | b","The field is there, and isn't false or empty"],["a[x & y]   a[{x y}]   a[!x]","And, or, not"],["fail | b","If anything fails"],["{a b}","A set of tasks"],["*{a b}[pass]","Are they all?"],["{a b c}[yes] > 1","How many"],["b[fail] | a","If a was written first: go again from a"],["a[rounds] = 3","At most three times in all"],["a = \"command\"","What the runner should run. This page only pretends"],["a = pass   a = fail   a = word","Use this answer instead of running it"],["name = {a b}   name = a | b","Name a set or a chain"],["{a b}[running] < 2","On its own line, a limit"],["x@last   x@12","The same question about the run before, or run 12. For the runner: this page keeps no history"],["a[backoff] = {exponential \"1m\"}","For the runner: wait 1m, 2m, 4m before going again. Also linear, or just \"5m\""],["a[owner] = ana","Any other value, for conditions, queries or the runner"],["a.   .a   a:   :a","Next, previous, everything after, everything before"],["a & b   a - b","In both; in a but not b"],["?","Which tasks make this true?"]];
 $("ref").innerHTML = REF.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join("");
 $("pick").innerHTML = Object.keys(EX).map(k => `<option>${esc(k)}</option>`).join("") + '<option value="" hidden>Your own</option>';
 
@@ -237,7 +237,7 @@ const keep = () => ({ src: $("src").value, ask: $("ask").value, answers });
 const store = () => { try { localStorage.graphlang3 = JSON.stringify(keep()); } catch {} window.claude?.hot?.snapshot?.(keep); };
 function load(auto) {
   try {
-    const n = Graph.load($("src").value); if (!n.tasks.length) throw Error("Add a line such as a >> b");
+    const n = Graph.load($("src").value); if (!n.tasks.length) throw Error("Add a line such as a | b");
     g = n; $("err").textContent = ""; if (!g.tasks.includes(picked)) { $("mock").hidden = true; $("hint").hidden = false; }
     restart(auto);
   } catch (e) { $("err").textContent = e.message; }
@@ -263,6 +263,7 @@ let width = 0; const ro = new ResizeObserver(() => { const w = $("chart").client
 
 function start(saved) {
   if (!saved?.src) try { saved = JSON.parse(localStorage.graphlang3); } catch {}
+  if (saved?.src) saved = { ...saved, src: saved.src.replace(/"(?:[^"\\\n]|\\.)*"|>>/g, m => m === ">>" ? "|" : m) };   // saved when edges were written >>
   const first = Object.keys(EX)[0], known = Object.keys(EX).find(k => EX[k][0] === saved?.src);
   if (saved?.src && !known) { chips(EX[first][1]); $("pick").value = ""; $("src").value = saved.src; $("ask").value = saved.ask || ""; answers = saved.answers || {}; load(true); if (!g) example(first, true); }
   else example(known || first, true);

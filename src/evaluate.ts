@@ -92,7 +92,7 @@ export const mentioned = (g: Graph, e: Expr, busy: string[] = []): string[] => {
     case "else": return [e.v];
     case "at": return [];
     case "set": return e.items.flatMap(x => mentioned(g, x, busy));
-    case "next": case "prev": case "?": throw Error("the left of >> must name its tasks, without . : or ?");
+    case "next": case "prev": case "?": throw Error("the left of | must name its tasks, without . : or ?");
     case "&": case "-": case "same": return [...mentioned(g, e.a, busy), ...mentioned(g, e.b, busy)];
     default: return mentioned(g, e.a, busy);
   }

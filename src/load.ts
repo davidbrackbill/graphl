@@ -20,7 +20,7 @@ export function load(src: string): Graph {
   const toks = lex(src), lines: Token[][] = []; let depth = 0;
   toks.forEach((k, i) => {
     const prev = toks[i - 1]?.t;
-    if (!i || k.fresh && depth <= 0 && k.t !== ">>" && prev !== ">>" && prev !== "=") lines.push([]);
+    if (!i || k.fresh && depth <= 0 && k.t !== "|" && prev !== "|" && prev !== "=") lines.push([]);
     if ("{[".includes(k.t)) depth++; if ("}]".includes(k.t)) depth--;
     lines.at(-1)!.push(k);
   });
@@ -34,29 +34,29 @@ export function load(src: string): Graph {
       case "name": return isState(e.v) ? setOf([]) : e;
       case "set": return { op: "set", items: e.items.map(strip) };
       case "&": case "-": case "same": return e.op !== "same" && fixed(g, e) ? e : { op: "set", items: [strip(e.a), strip(e.b)] };
-      case "next": case "prev": case "?": throw Error("the left of >> must name its tasks, without . : or ?");
+      case "next": case "prev": case "?": throw Error("the left of | must name its tasks, without . : or ?");
       default: return strip(e.a);
     }
   };
   for (const ts of lines) on(ts[0].line, () => {
     const P = parser(ts), first = P.expr(), line = ts[0].line;
-    const chain = (head: Expr) => { const parts = [head]; while (P.eat(">>")) parts.push(P.expr()); P.end(); chains.push({ line, parts }); return parts; };
+    const chain = (head: Expr) => { const parts = [head]; while (P.eat("|")) parts.push(P.expr()); P.end(); chains.push({ line, parts }); return parts; };
     if (P.eat("=")) {
       if (first.op === "look") {
         if (first.path.length > 1) throw Error("a value you set has a plain name, without dots");
-        if (["state", "result", "retries", "fails"].includes(first.path[0])) throw Error(first.path[0] === "retries" ? "a retry is a loop: a[fail] >> a, with a[rounds] = 3" : "to skip a task and use an answer, write a = pass, a = fail or a = word");
+        if (["state", "result", "retries", "fails"].includes(first.path[0])) throw Error(first.path[0] === "retries" ? "a retry is a loop: a[fail] | a, with a[rounds] = 3" : "to skip a task and use an answer, write a = pass, a = fail or a = word");
         const v = P.value(); P.end(); sets.push({ line, to: first.a, table: first.path[0], v }); }
       else if (first.op === "name") {
         if (isState(first.v)) throw Error(`"${first.v}" is a state, so it can't be reassigned`);
         if (g.names.has(first.v)) throw Error(`${first.v} is named twice`);
         if (P.only("num") || P.only("text")) { const cmd = P.only("text"), v = P.value(); does.push({ line, n: first.v, how: cmd ? { run: v as string } : { is: v as number } }); return; }
         const e = P.expr();
-        if (e.op === "name" && !P.at(">>")) { P.end(); does.push({ line, n: first.v, how: { is: e.v }, e }); return; }
-        if (P.at(">>")) { const parts = chain(e); g.groups.set(first.v, parts); g.names.set(first.v, { op: "set", items: parts.map(strip) }); }
+        if (e.op === "name" && !P.at("|")) { P.end(); does.push({ line, n: first.v, how: { is: e.v }, e }); return; }
+        if (P.at("|")) { const parts = chain(e); g.groups.set(first.v, parts); g.names.set(first.v, { op: "set", items: parts.map(strip) }); }
         else { P.end(); g.names.set(first.v, e); }
       } else P.fail("= can only set name[table] or name");
-    } else if (P.at(">>")) chain(first);
-    else { P.end(); if (!["*", "count", "same"].includes(first.op)) throw Error("a line needs >> or =, or must be true or false, as in {a b}[running] < 2"); g.rules.push({ line, e: first, text: ts.map((k, i) => (i && k.sp ? " " : "") + k.v).join("") }); }
+    } else if (P.at("|")) chain(first);
+    else { P.end(); if (!["*", "count", "same"].includes(first.op)) throw Error("a line needs | or =, or must be true or false, as in {a b}[running] < 2"); g.rules.push({ line, e: first, text: ts.map((k, i) => (i && k.sp ? " " : "") + k.v).join("") }); }
   });
   for (const s of sets) if (!g.tables.has(s.table)) g.tables.set(s.table, new Map());
 
@@ -78,9 +78,9 @@ export function load(src: string): Graph {
   const watch = (e: Expr, all: string[]): Expr => !stateful(e) ? e
     : e.op === "name" ? isState(e.v) ? { op: "look", a: setOf(all), path: [e.v] } : watch(g.names.get(e.v)!, all) : within(e, x => watch(x, all));
   const wired = chains.map(c => on(c.line, () => c.parts.slice(1).map((to, i) => {
-    if (!fixed(g, to)) throw Error("the right of >> must be plain tasks. Put a condition on its own line, as in check[failed] >> alert");
+    if (!fixed(g, to)) throw Error("the right of | must be plain tasks. Put a condition on its own line, as in check[failed] | alert");
     const plain = fixed(g, c.parts[i]), part = c.parts[i], from: Expr = plain || part.op !== "set" ? part : { op: "set", items: part.items.flatMap(x => fixed(g, x) ? ends(x, true).map((v): Expr => ({ op: "else", v })) : [x]) }, froms = plain ? ends(from, true) : [...new Set(mentioned(g, from))];
-    if (!froms.length && !stateful(from) && !runsIn(from).length) throw Error("the left of >> must name at least one task");
+    if (!froms.length && !stateful(from) && !runsIn(from).length) throw Error("the left of | must name at least one task");
     return { from, plain, froms, tos: ends(to, false) };
   })));
 
