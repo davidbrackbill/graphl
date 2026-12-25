@@ -5,7 +5,7 @@
   "scripts": {
     "test": "bun test",
     "types": "tsc -p .",
-    "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/verdi",
+    "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/gris",
     "playground": "bun build src/playground.ts --format=iife --outfile playground/graph.js && cp src/mermaid-run.js playground/"
   },
   "dependencies": {
@@ -14,7 +14,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "verdi": "src/cli.ts"
+    "gris": "src/cli.ts"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

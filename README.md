@@ -14,13 +14,13 @@ review[verdict == approve & risk < 4] >> merge
 ![A run that took three rounds](example-run.svg)
 
     bun install
-    bun src/cli.ts run ci.graph              or, after bun run build: dist/verdi run ci.graph
+    bun src/cli.ts run ci.graph              or, after bun run build: dist/gris run ci.graph
     SCENARIO=always_rejected bun src/cli.ts run ci.graph
     bun src/cli.ts serve .                   the daemon: cron, watch, resume, and a page at http://localhost:4321
     bun src/cli.ts help
     bun test
 
-`bun run build` makes one file, `dist/verdi`, that needs nothing installed. The scripts in `tasks/` are pretend; set
+`bun run build` makes one file, `dist/gris`, that needs nothing installed. The scripts in `tasks/` are pretend; set
 SCENARIO to healthy, fixed, tests_fail_once, rejected_once, long_road, always_rejected, tests_never_pass, risky,
 reviewer_crashes, merge_conflict, gh_down or patch_hangs.
 
@@ -65,8 +65,8 @@ The playground is in `playground/`. `bun run playground` builds the engine and c
 | `a[backoff] = "5m"` | Wait before running it again. `{linear "1m"}` waits 1m, 2m, 3m; `{exponential "1m" "30m"}` waits 1m, 2m, 4m, up to 30m |
 | `load[pass]@last >> load` | A question about the run before. `x@12` asks run 12, `x@"2026-12-20"` the run for that day |
 | `{running waiting}@last == 0 >> a` | Don't start until the run before is over |
-| `a[cron] = "0 6 * * *"` | With `verdi serve`: a run at each time. After a gap, only the latest one missed |
-| `a[watch] = "inbox/*.csv"` | With `verdi serve`: a run for each new file, once |
+| `a[cron] = "0 6 * * *"` | With `gris serve`: a run at each time. After a gap, only the latest one missed |
+| `a[watch] = "inbox/*.csv"` | With `gris serve`: a run for each new file, once |
 | `a. .a a: :a ?` | Next, previous, all after, all before, "which tasks?" (for queries) |
 
 ## Tasks
@@ -78,7 +78,7 @@ answer as `<task>.json` and its log as `<task>.log`.
 
 ## Checking with Alloy
 
-`verdi alloy ci.graph 'merge[running]'` writes an Alloy 6 model of every possible run. Open it and choose Execute > Execute All.
+`gris alloy ci.graph 'merge[running]'` writes an Alloy 6 model of every possible run. Open it and choose Execute > Execute All.
 
 - `my_query`: can your question ever be true? An instance is a run where it is; "no instance" means it can't be.
 - `never_stuck`: a counterexample is a run that never ends, or leaves a task waiting.
