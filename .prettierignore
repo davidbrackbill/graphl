@@ -1,0 +1,7 @@
+*.md
+*.svg
+bun.lock
+runs/
+dist/
+playground/graph.js
+playground/mermaid-run.js

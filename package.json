@@ -6,7 +6,8 @@
     "test": "bun test",
     "types": "tsc -p .",
     "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/grpl",
-    "playground": "bun build src/playground.ts --format=iife --outfile playground/graph.js && cp src/mermaid-run.js playground/"
+    "playground": "bun build src/playground.ts --format=iife --outfile playground/graph.js && cp src/mermaid-run.js playground/",
+    "format": "prettier --write ."
   },
   "dependencies": {
     "mermaid": "^13.0.0"
@@ -17,7 +18,11 @@
     "grpl": "src/cli.ts"
   },
   "devDependencies": {
-    "typescript": "^7.1.2",
-    "@types/bun": "^1.5.0"
+    "@types/bun": "^1.5.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  },
+  "prettier": {
+    "printWidth": 100
   }
 }

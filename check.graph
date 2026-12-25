@@ -1,6 +1,6 @@
 // Graphl checks itself, with real commands: grpl run check.graph
-install >> {types tests build} >> smoke
-!{install types tests build smoke} >> report
+install >> {style types tests build} >> smoke
+!{install style types tests build smoke} >> report
 
 install {
   run = "bun install --frozen-lockfile"
@@ -10,6 +10,7 @@ install {
 }
 !install >> install
 
+style { run = "bunx prettier --check ." }
 types { run = "bunx tsc -p ." }
 tests {
   run = "bun test"

@@ -61,7 +61,6 @@ Settings go in one block per job:
 | `tries = 3` | How many times it may run in all. 1 unless you set it |
 | `backoff = "5m"` | Wait before each new try. `linear "1m"` waits 1m, 2m, 3m; `exponential "1m" "30m"` waits 1m, 2m, 4m, up to 30m |
 | `timeout = "10m"` | Stop it after that, with exit code 124 |
-| `when = {b !c}` | Must also hold before any line starts the job |
 | `cron = "0 6 * * *"` | With `grpl serve`: a run at each time. After a gap, only the latest one missed |
 | `watch = "inbox/*.csv"` | With `grpl serve`: a run for each new file, once |
 

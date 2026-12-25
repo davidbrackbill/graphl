@@ -1,1 +1,14 @@
-{ "compilerOptions": { "target": "ESNext", "module": "ESNext", "moduleResolution": "bundler", "strict": true, "noEmit": true, "skipLibCheck": true, "types": ["bun"], "allowImportingTsExtensions": true, "lib": ["ESNext", "DOM"] }, "include": ["src"] }
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["bun"],
+    "allowImportingTsExtensions": true,
+    "lib": ["ESNext", "DOM"]
+  },
+  "include": ["src"]
+}

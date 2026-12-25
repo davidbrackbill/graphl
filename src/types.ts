@@ -15,14 +15,36 @@ export type When =
   | { op: "all" | "any"; items: When[]; group?: boolean }
   | { op: "some"; items: When[]; n: number; group?: boolean };
 
-export interface Backoff { how: "fixed" | "linear" | "exponential"; first: string; most?: string }
-export interface Job { tries: number; run?: string; timeout?: string; backoff?: Backoff; when?: When; cron?: string; watch?: string }
-export interface Line { when: When; to: string }
-export interface Edge { a: string; b: string; label: string }
+export interface Backoff {
+  how: "fixed" | "linear" | "exponential";
+  first: string;
+  most?: string;
+}
+export interface Job {
+  tries: number;
+  run?: string;
+  timeout?: string;
+  backoff?: Backoff;
+  cron?: string;
+  watch?: string;
+}
+export interface Line {
+  when: When;
+  to: string;
+}
+export interface Edge {
+  a: string;
+  b: string;
+  label: string;
+}
 
 export interface Graph {
-  tasks: string[]; jobs: Map<string, Job>; lines: Line[]; edges: Edge[];
-  next: Map<string, Set<string>>; prev: Map<string, Set<string>>;
+  tasks: string[];
+  jobs: Map<string, Job>;
+  lines: Line[];
+  edges: Edge[];
+  next: Map<string, Set<string>>;
+  prev: Map<string, Set<string>>;
   /** Everything that can follow each job. */
   after: Map<string, Set<string>>;
   /** Jobs that start by themselves. */
@@ -30,12 +52,18 @@ export interface Graph {
 }
 
 export type State = "waiting" | "backoff" | "running" | "pass" | "fail";
-export interface End { state: State; code?: number; json?: Json }
+export interface End {
+  state: State;
+  code?: number;
+  json?: Json;
+}
 export type Ends = Record<string, End | undefined>;
 
 /** One go at a job. */
 export interface Attempt extends End {
-  id: number; job: string; try: number;
+  id: number;
+  job: string;
+  try: number;
   /** Every attempt that led to this one, however far back. */
   from: number[];
   /** Some line reacted to how it ended. */
@@ -46,12 +74,17 @@ export interface Attempt extends End {
   wait?: string;
   /** When that wait is over. */
   due?: number;
-  began?: number; ended?: number;
+  began?: number;
+  ended?: number;
   /** The last thing it printed, or why it was stopped. */
   said?: string;
 }
 /** One moment of a run: what changed, and which edges fired. */
-export interface Frame { log: string[]; set: Record<string, { state: State; text?: string }>; fired: [string, string][] }
+export interface Frame {
+  log: string[];
+  set: Record<string, { state: State; text?: string }>;
+  fired: [string, string][];
+}
 
 /** Where a run is. Plain JSON, so it can be saved and picked up again. */
 export interface Progress {

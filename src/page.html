@@ -1,31 +1,310 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Runs</title>
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#000,#f4f4f4);--soft:light-dark(#5c5c5c,#adadad);--line:light-dark(#d4d4d4,#444);--bad:light-dark(#b3150c,#ff8a7a)}
-*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-header{padding:16px 20px;border-bottom:2px solid var(--ink)}h1,h2{margin:0;line-height:1.1}h1{font-size:26px}h2{font-size:18px;margin:0 0 8px}
-main{display:grid}nav{padding:16px 20px;border-bottom:2px solid var(--ink)}
-nav section+section{margin-top:20px}nav button{display:grid;grid-template-columns:3em 1fr auto;gap:8px;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-top:1px solid var(--line);padding:10px 4px;cursor:pointer;min-height:44px}
-nav button[aria-current=true]{background:var(--ink);color:var(--bg)}.running{background:#ffe600;color:#000;padding:0 6px}.fail,.stopped{color:var(--bad);font-weight:600}nav button[aria-current=true] :is(.fail,.stopped){color:inherit}
-#chart{background:#fff;overflow-x:auto;padding:16px;min-height:200px}#chart svg{display:block;margin:auto;height:auto;max-width:100%!important;min-width:720px}
-#detail{padding:16px 20px}#play{font:600 15px system-ui;min-height:44px;padding:0 16px;border:2px solid var(--ink);background:#ffe600;color:#000;cursor:pointer}
-details{border-top:1px solid var(--line)}summary{display:grid;grid-template-columns:minmax(6em,10em) 1fr;gap:12px;padding:10px 0;cursor:pointer;overflow-wrap:anywhere}pre{margin:0 0 12px;padding:12px;background:#000;color:#fff;overflow:auto;max-height:340px;font-size:13px}
-.soft{color:var(--soft)}:focus-visible{outline:3px solid #ffe600;outline-offset:2px;box-shadow:0 0 0 2px #000}
-@media(min-width:900px){main{grid-template-columns:320px 1fr;min-height:calc(100vh - 66px)}nav{border-bottom:0;border-right:2px solid var(--ink)}}
-</style></head><body><header><h1>Runs</h1></header><main><nav id="list" aria-label="Runs"></nav><div><div id="chart"></div><div id="detail"></div></div></main>
-<script>
-const $=i=>document.getElementById(i),el=(t,a={},...k)=>{const e=Object.assign(document.createElement(t),a);e.append(...k);return e},get=async p=>{const r=await fetch(p);if(!r.ok)throw Error(r.status);return r};
-let at=null,key="",replay=false,open=new Set();
-async function look(){
- let all;try{all=await(await get("/api")).json()}catch{$("detail").textContent="The daemon isn't answering.";return}
- if(!at){const g=all.filter(g=>g.runs.length).sort((a,b)=>b.runs[0].started-a.runs[0].started)[0];if(g)at=[g.name,g.runs[0].n]}
- const focus=document.activeElement?.dataset?.k;
- $("list").replaceChildren(...all.map(g=>el("section",{},el("h2",{textContent:g.name}),...(g.error?[el("p",{className:"fail",textContent:g.error})]:[]),...(g.runs.length?g.runs.map(r=>{const b=el("button",{onclick(){at=[g.name,r.n];key="";replay=false;open.clear();look()}},el("span",{textContent:r.n}),el("span",{textContent:r.for}),el("span",{className:r.done,textContent:r.done}));b.dataset.k=g.name+r.n;b.setAttribute("aria-current",at&&at[0]===g.name&&at[1]===r.n);return b}):[el("p",{className:"soft",textContent:"No runs yet"})]))));
- if(focus)document.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
- if(!at)return;const p="/api/"+encodeURIComponent(at[0])+"/"+at[1];let r;try{r=await(await get(p)).json()}catch{return}
- if(r.key===key)return;key=r.key;
- $("chart").innerHTML=await(await get(p+"/svg"+(replay?"?replay":""))).text();
- const jobs=await Promise.all(r.jobs.map(async t=>{const d=el("details",{open:open.has(t.name)},el("summary",{},el("b",{textContent:t.name}),el("span",{},...(t.tries.length?t.tries.map(x=>el("div",{textContent:x.said})):[el("span",{className:"soft",textContent:r.done==="running"?"waiting":"never ran"})])))),box=el("div");d.append(box);const fill=async()=>{const ran=t.tries.filter(x=>x.n);box.replaceChildren(...await Promise.all(ran.map(async x=>{const w=await(await get(p+"/"+t.name+"."+x.n)).text();return el("div",{},...(ran.length>1?[el("p",{className:"soft",textContent:"Try "+x.n})]:[]),el("pre",{textContent:w||"No output"}))})))};if(d.open)await fill();d.ontoggle=()=>{d.open?(open.add(t.name),fill()):open.delete(t.name)};return d}));
- $("detail").replaceChildren(...(r.done==="running"?[]:[el("p",{},el("button",{id:"play",textContent:replay?"Show what happened":"Play it back",onclick(){replay=!replay;key="";look()}}))]),...jobs);
-}
-look();setInterval(look,1000);
-</script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Runs</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #141414);
+        --ink: light-dark(#000, #f4f4f4);
+        --soft: light-dark(#5c5c5c, #adadad);
+        --line: light-dark(#d4d4d4, #444);
+        --bad: light-dark(#b3150c, #ff8a7a);
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      header {
+        padding: 16px 20px;
+        border-bottom: 2px solid var(--ink);
+      }
+      h1,
+      h2 {
+        margin: 0;
+        line-height: 1.1;
+      }
+      h1 {
+        font-size: 26px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0 0 8px;
+      }
+      main {
+        display: grid;
+      }
+      nav {
+        padding: 16px 20px;
+        border-bottom: 2px solid var(--ink);
+      }
+      nav section + section {
+        margin-top: 20px;
+      }
+      nav button {
+        display: grid;
+        grid-template-columns: 3em 1fr auto;
+        gap: 8px;
+        width: 100%;
+        text-align: left;
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        border-top: 1px solid var(--line);
+        padding: 10px 4px;
+        cursor: pointer;
+        min-height: 44px;
+      }
+      nav button[aria-current="true"] {
+        background: var(--ink);
+        color: var(--bg);
+      }
+      .running {
+        background: #ffe600;
+        color: #000;
+        padding: 0 6px;
+      }
+      .fail,
+      .stopped {
+        color: var(--bad);
+        font-weight: 600;
+      }
+      nav button[aria-current="true"] :is(.fail, .stopped) {
+        color: inherit;
+      }
+      #chart {
+        background: #fff;
+        overflow-x: auto;
+        padding: 16px;
+        min-height: 200px;
+      }
+      #chart svg {
+        display: block;
+        margin: auto;
+        height: auto;
+        max-width: 100% !important;
+        min-width: 720px;
+      }
+      #detail {
+        padding: 16px 20px;
+      }
+      #play {
+        font: 600 15px system-ui;
+        min-height: 44px;
+        padding: 0 16px;
+        border: 2px solid var(--ink);
+        background: #ffe600;
+        color: #000;
+        cursor: pointer;
+      }
+      details {
+        border-top: 1px solid var(--line);
+      }
+      summary {
+        display: grid;
+        grid-template-columns: minmax(6em, 10em) 1fr;
+        gap: 12px;
+        padding: 10px 0;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        margin: 0 0 12px;
+        padding: 12px;
+        background: #000;
+        color: #fff;
+        overflow: auto;
+        max-height: 340px;
+        font-size: 13px;
+      }
+      .soft {
+        color: var(--soft);
+      }
+      :focus-visible {
+        outline: 3px solid #ffe600;
+        outline-offset: 2px;
+        box-shadow: 0 0 0 2px #000;
+      }
+      @media (min-width: 900px) {
+        main {
+          grid-template-columns: 320px 1fr;
+          min-height: calc(100vh - 66px);
+        }
+        nav {
+          border-bottom: 0;
+          border-right: 2px solid var(--ink);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header><h1>Runs</h1></header>
+    <main>
+      <nav id="list" aria-label="Runs"></nav>
+      <div>
+        <div id="chart"></div>
+        <div id="detail"></div>
+      </div>
+    </main>
+    <script>
+      const $ = (i) => document.getElementById(i),
+        el = (t, a = {}, ...k) => {
+          const e = Object.assign(document.createElement(t), a);
+          e.append(...k);
+          return e;
+        },
+        get = async (p) => {
+          const r = await fetch(p);
+          if (!r.ok) throw Error(r.status);
+          return r;
+        };
+      let at = null,
+        key = "",
+        replay = false,
+        open = new Set();
+      async function look() {
+        let all;
+        try {
+          all = await (await get("/api")).json();
+        } catch {
+          $("detail").textContent = "The daemon isn't answering.";
+          return;
+        }
+        if (!at) {
+          const g = all
+            .filter((g) => g.runs.length)
+            .sort((a, b) => b.runs[0].started - a.runs[0].started)[0];
+          if (g) at = [g.name, g.runs[0].n];
+        }
+        const focus = document.activeElement?.dataset?.k;
+        $("list").replaceChildren(
+          ...all.map((g) =>
+            el(
+              "section",
+              {},
+              el("h2", { textContent: g.name }),
+              ...(g.error ? [el("p", { className: "fail", textContent: g.error })] : []),
+              ...(g.runs.length
+                ? g.runs.map((r) => {
+                    const b = el(
+                      "button",
+                      {
+                        onclick() {
+                          at = [g.name, r.n];
+                          key = "";
+                          replay = false;
+                          open.clear();
+                          look();
+                        },
+                      },
+                      el("span", { textContent: r.n }),
+                      el("span", { textContent: r.for }),
+                      el("span", { className: r.done, textContent: r.done }),
+                    );
+                    b.dataset.k = g.name + r.n;
+                    b.setAttribute("aria-current", at && at[0] === g.name && at[1] === r.n);
+                    return b;
+                  })
+                : [el("p", { className: "soft", textContent: "No runs yet" })]),
+            ),
+          ),
+        );
+        if (focus) document.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus();
+        if (!at) return;
+        const p = "/api/" + encodeURIComponent(at[0]) + "/" + at[1];
+        let r;
+        try {
+          r = await (await get(p)).json();
+        } catch {
+          return;
+        }
+        if (r.key === key) return;
+        key = r.key;
+        $("chart").innerHTML = await (await get(p + "/svg" + (replay ? "?replay" : ""))).text();
+        const jobs = await Promise.all(
+          r.jobs.map(async (t) => {
+            const d = el(
+                "details",
+                { open: open.has(t.name) },
+                el(
+                  "summary",
+                  {},
+                  el("b", { textContent: t.name }),
+                  el(
+                    "span",
+                    {},
+                    ...(t.tries.length
+                      ? t.tries.map((x) => el("div", { textContent: x.said }))
+                      : [
+                          el("span", {
+                            className: "soft",
+                            textContent: r.done === "running" ? "waiting" : "never ran",
+                          }),
+                        ]),
+                  ),
+                ),
+              ),
+              box = el("div");
+            d.append(box);
+            const fill = async () => {
+              const ran = t.tries.filter((x) => x.n);
+              box.replaceChildren(
+                ...(await Promise.all(
+                  ran.map(async (x) => {
+                    const w = await (await get(p + "/" + t.name + "." + x.n)).text();
+                    return el(
+                      "div",
+                      {},
+                      ...(ran.length > 1
+                        ? [el("p", { className: "soft", textContent: "Try " + x.n })]
+                        : []),
+                      el("pre", { textContent: w || "No output" }),
+                    );
+                  }),
+                )),
+              );
+            };
+            if (d.open) await fill();
+            d.ontoggle = () => {
+              d.open ? (open.add(t.name), fill()) : open.delete(t.name);
+            };
+            return d;
+          }),
+        );
+        $("detail").replaceChildren(
+          ...(r.done === "running"
+            ? []
+            : [
+                el(
+                  "p",
+                  {},
+                  el("button", {
+                    id: "play",
+                    textContent: replay ? "Show what happened" : "Play it back",
+                    onclick() {
+                      replay = !replay;
+                      key = "";
+                      look();
+                    },
+                  }),
+                ),
+              ]),
+          ...jobs,
+        );
+      }
+      look();
+      setInterval(look, 1000);
+    </script>
+  </body>
+</html>
