@@ -1,4 +1,4 @@
-import type { Test, When } from "./types.ts";
+import type { Term, When } from "./types.ts";
 
 export interface Token {
   t: string;
@@ -9,45 +9,40 @@ export const bad = (k: { line: number }, m: string): never => {
   throw Error(`Line ${k.line}: ${m}`);
 };
 
+/** What to say about symbols that other tools, or older graphs, use. */
+const GONE: Record<string, string> = {
+  "*": "{a b} already means all of them, so drop the *",
+  "|": "Write a line for each instead: a >> c, then b >> c",
+  "&": "For all of them, use braces: {a b}",
+  "(": "Group jobs with braces: {a b}",
+  "<": "[ ] only holds exit codes, such as [3] or [0 3]",
+  '"': "This text needs a closing quote",
+};
+
 export function lex(src: string): Token[] {
-  const out: Token[] = [],
-    re =
-      /\/\/[^\n]*|[ \t\r]+|(\n)|("(?:[^"\\\n]|\\.)*")|(-?\d+(?:\.\d+)?(?!\w))|([A-Za-z_]\w*)|(>>|==|!=|<=|>=|[<>|&!{}()[\]=.,:])/gy;
-  let line = 1,
-    depth = 0;
+  const re =
+    /\/\/[^\n]*|[ \t\r]+|(\n)|("(?:[^"\\\n]|\\.)*")|(\d+(?!\w))|([A-Za-z_]\w*)|(>>|>=|[>!{}[\]=.,:])/gy;
+  const out: Token[] = [];
+  let line = 1;
+  let depth = 0;
   while (re.lastIndex < src.length) {
-    const from = re.lastIndex,
-      m = re.exec(src);
-    if (!m)
-      bad(
-        { line },
-        src[from] === "*"
-          ? "{a b} already means all of them, so drop the *"
-          : src[from] === '"'
-            ? "This text needs a closing quote"
-            : `Didn't expect ${src[from]}`,
-      );
-    const [, nl, str, num, name, op] = m!;
-    if (nl) {
-      if (!depth && out.length && !["\n", ">>", "|"].includes(out.at(-1)!.t))
-        out.push({ t: "\n", line });
+    const c = src[re.lastIndex];
+    const m = re.exec(src) || bad({ line }, GONE[c] || `Didn't expect ${c}`);
+    const [, newline, text, number, name, op] = m;
+    if (newline) {
+      if (!depth && out.length && out.at(-1)!.t !== "\n") out.push({ t: "\n", line });
       line++;
-      continue;
-    }
-    if (str) {
-      let v = "";
+    } else if (text) {
       try {
-        v = JSON.parse(str);
+        out.push({ t: "text", v: JSON.parse(text), line });
       } catch {
-        bad({ line }, `Can't read ${str}. Write \\\\ for a backslash`);
+        bad({ line }, `Can't read ${text}. Write \\\\ for a backslash`);
       }
-      out.push({ t: "text", v, line });
-    } else if (num) out.push({ t: "number", v: +num, line });
+    } else if (number) out.push({ t: "number", v: +number, line });
     else if (name) out.push({ t: "name", v: name, line });
     else if (op) {
-      if ("{[(".includes(op)) depth++;
-      if ("}])".includes(op)) depth = Math.max(0, depth - 1);
-      if ([">>", "|"].includes(op) && out.at(-1)?.t === "\n") out.pop(); // a line may go on below
+      if ("{[".includes(op)) depth++;
+      if ("}]".includes(op)) depth = Math.max(0, depth - 1);
       out.push({ t: op, line });
     }
   }
@@ -57,106 +52,58 @@ export function lex(src: string): Token[] {
 
 export function parser(toks: Token[]) {
   let i = 0;
-  const at = (t: string, k = 0) => toks[i + k]?.t === t,
-    take = (t: string) => (at(t) ? toks[i++] : null),
-    here = () => toks[i];
-  const shown = (k: Token) =>
-    k.t === "\n" || k.t === "end" ? "the end of the line" : String(k.v ?? k.t);
-  const need = (t: string, m: string): Token =>
-    take(t) || bad(here(), `${m}, not ${shown(here())}`);
-  const list = <T>(one: () => T, sep: string): T[] => {
-    const xs = [one()];
-    while (take(sep)) xs.push(one());
-    return xs;
-  };
+  const at = (t: string, k = 0) => toks[i + k]?.t === t;
+  const take = (t: string) => (at(t) ? toks[i++] : null);
+  const here = () => toks[i];
+  const shown = () =>
+    at("\n") || at("end") ? "the end of the line" : String(here().v ?? here().t);
+  const need = (t: string, m: string): Token => take(t) || bad(here(), `${m}, not ${shown()}`);
 
-  const any = (): When => {
-    const xs = list(unit, "|");
-    return xs.length > 1 ? { op: "any", items: xs } : xs[0];
-  };
-  function unit(): When {
+  /** a, !a, a[3], a[0 3], a[], or the last few without a name, for the whole graph. */
+  function term(): Term {
     const no = !!take("!");
     if (no && at("!")) bad(here(), "One ! is enough");
-    if (at("(")) bad(here(), "Group jobs with braces: {a b}");
-    if (take("{")) {
-      const items: When[] = [];
-      while (!at("}")) {
-        if (at("\n") || at("end")) bad(here(), "A { needs a closing }");
-        if (at(",") || at("&")) bad(here(), "Inside { }, put just a space between jobs");
-        items.push(any());
-      }
-      i++;
-      if (!items.length) bad(here(), "Put jobs inside { }");
-      if (at("[")) bad(here(), "Put the [ ] on each job, not on the group");
-      if (items.length > 1 && (at(">") || at(">="))) {
-        const more = toks[i++].t === ">",
-          v = need("number", "Expected how many"),
-          n = +v.v! + (more ? 1 : 0);
-        if (!Number.isInteger(n) || n < 1)
-          bad(v, "Count with a whole number, and at least one job");
-        if (n > items.length)
-          bad(v, `There are only ${items.length} here, so this could never hold`);
-        return { op: "some", items: no ? items.map(flip) : items, n, group: true }; // !{a b c} > 1 counts the ones that failed
-      }
-      const e: When = items.length > 1 ? { op: "all", items, group: true } : items[0];
-      return no ? flip(e) : e;
+    if (at("number")) bad(here(), "A number can only end a line, as in a >> 3");
+    const name = take("name");
+    if (!name && !no && !at("[")) bad(here(), `Expected a job's name, not ${shown()}`);
+    const job = String(name?.v ?? "");
+    if (!take("[")) return { job, codes: [0], not: no };
+    if (no) bad(here(), `Use ! or [ ], not both. !${job} is any code but 0`);
+    const codes: number[] = [];
+    while (!take("]")) {
+      if (at("name")) bad(here(), "[ ] only holds exit codes, such as [3] or [0 3]");
+      codes.push(code(need("number", "Expected an exit code or ]")));
     }
-    const n = need("name", "Expected a job's name"),
-      e: When = { op: "job", v: String(n.v), fail: no, line: n.line };
-    if (take("[")) {
-      if (at("name") && at("]", 1) && ["pass", "fail"].includes(String(here().v)))
-        bad(
-          here(),
-          here().v === "pass"
-            ? `Write just ${n.v}. It already means ${n.v} passed`
-            : `Write !${n.v} for when ${n.v} fails`,
-        );
-      if (at("number")) {
-        const c = toks[i++],
-          v = +c.v!;
-        if (!Number.isInteger(v) || v < 0 || v > 255)
-          bad(c, "An exit code is a whole number from 0 to 255");
-        e.test = { op: "code", v };
-      } else e.test = or();
-      need("]", "Expected ]");
-      if (at("=")) bad(here(), `Settings go in a block: ${n.v} { tries = 3 }`);
-    }
-    return e;
+    return { job, codes, not: !codes.length };
   }
-  // Not all passed = one failed. Not any passed = all failed. Not 2 of 3 passed = 2 of 3 failed.
-  const flip = (e: When): When =>
-    e.op === "job"
-      ? { ...e, fail: !e.fail }
-      : e.op === "some"
-        ? { op: "some", items: e.items.map(flip), n: e.items.length - e.n + 1 }
-        : { op: e.op === "all" ? "any" : "all", items: e.items.map(flip) };
+  const code = (k: Token) => (+k.v! > 255 ? bad(k, "An exit code is 0 to 255") : +k.v!);
 
-  const or = (): Test => {
-    const xs = list(and, "|");
-    return xs.length > 1 ? { op: "any", items: xs } : xs[0];
-  };
-  const and = (): Test => {
-    const xs = list(test, "&");
-    return xs.length > 1 ? { op: "all", items: xs } : xs[0];
-  };
-  function test(): Test {
-    if (take("!")) return { op: "not", a: test() };
-    if (at("(")) bad(here(), "There are no ( ) here. & goes before |, and ! goes on one field");
-    const path = [String(need("name", "Expected a field of the job's JSON").v)];
-    while (take(".")) path.push(String(need("name", "Expected a field").v));
-    const c = ["==", "!=", "<=", ">=", "<", ">"].find((o) => at(o));
-    if (!c) {
-      if (at("=")) bad(here(), "Compare with ==");
-      return { op: "has", path };
-    }
+  /** A term, or a group: {a b} for all, !{a b} for one that failed, {a b c} > 1 to count. */
+  function side(): When {
+    const no = at("!") && at("{", 1);
+    if (!no && !at("{")) return { terms: [term()], need: 1, group: false };
+    if (no) i++;
     i++;
-    const v =
-      take("number") ||
-      take("text") ||
-      take("name") ||
-      bad(here(), "Expected a value to compare with");
-    if (!["==", "!="].includes(c) && v.t !== "number") bad(v, `${c} needs a number`);
-    return { op: "is", path, c, v: v.v! };
+    const terms: Term[] = [];
+    while (!take("}")) {
+      if (at("\n") || at("end")) bad(here(), "A { needs a closing }");
+      if (at("{")) bad(here(), "A group can't hold another group");
+      if (at(",")) bad(here(), "Inside { }, put just a space between jobs");
+      const start = here();
+      const x = term();
+      if (!x.job) bad(start, "A group needs the names of jobs");
+      if (no && (x.not || x.codes.join() !== "0")) bad(start, "Inside !{ }, use plain names");
+      terms.push(no ? { ...x, not: true } : x);
+    }
+    if (!terms.length) bad(here(), "Put jobs inside { }");
+    if (at("[")) bad(here(), "Put the [ ] on each job, not on the group");
+    if (!at(">") && !at(">=")) return { terms, need: no ? 1 : terms.length, group: true };
+    const more = toks[i++].t === ">" ? 1 : 0;
+    const v = need("number", "Expected how many");
+    const n = +v.v! + more;
+    if (n < 1) bad(v, "Count at least one job");
+    if (n > terms.length) bad(v, `There are only ${terms.length} here, so this could never hold`);
+    return { terms, need: n, group: true };
   }
-  return { at, take, need, here, any, shown };
+  return { at, take, here, shown, need, side };
 }

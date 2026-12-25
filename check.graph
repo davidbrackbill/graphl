@@ -1,6 +1,6 @@
 // Graphl checks itself, with real commands: grpl run check.graph
 install >> {style types tests build} >> smoke
-!{install style types tests build smoke} >> report
+! >> report
 
 install {
   run = "bun install --frozen-lockfile"
@@ -8,8 +8,6 @@ install {
   backoff = exponential "2s"
   timeout = "2m"
 }
-!install >> install
-
 style { run = "bunx prettier --check ." }
 types { run = "bunx tsc -p ." }
 tests {
@@ -19,6 +17,6 @@ tests {
 build { run = "bun run build" }
 
 // The one-file build has to run a graph by itself
-smoke { run = "./dist/grpl run release.graph --quiet --set size=10 && rm -rf runs/release" }
+smoke { run = "./dist/grpl run release.graph --quiet && rm -rf runs/release" }
 
 report { run = "tail -n 15 $RUN_DIR/*.log" }

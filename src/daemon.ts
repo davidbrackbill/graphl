@@ -74,7 +74,7 @@ export function serve(where: string, port: number) {
       const g = open(f);
       if (!g || busy.get(f)?.exitCode === null) continue;
       const all = every(join(root, f)),
-        runs = all.filter((r) => r.progress);
+        runs = past(join(root, f));
       if (runs.some(going)) continue;
       const known = new Set(all.map((r) => r.for)),
         fresh = (command: string, what: string) => {
@@ -119,6 +119,7 @@ export function serve(where: string, port: number) {
     started: r.started,
     ended: r.ended,
     done: r.done || (going(r) ? "running" : "cut short"),
+    code: r.code,
   });
   const json = (x: unknown, status = 200) => Response.json(x, { status });
   Bun.serve({
@@ -164,7 +165,7 @@ export function serve(where: string, port: number) {
           name: n,
           state: states(g, r.progress)[n],
           tries: tries(r.progress, n).map((a) => ({
-            n: a.spent || a.state === "backoff" ? 0 : a.try,
+            n: a.state === "backoff" || g.jobs.get(n)!.holds ? 0 : a.n,
             said: told(a).filter(Boolean).join(": "),
           })),
         })),

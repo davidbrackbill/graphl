@@ -1,60 +1,114 @@
 import { expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
 import * as G from "../src/index.ts";
-import { together } from "../src/load.ts";
 import { cron, pause } from "../src/time.ts";
 
-// Ends jobs in turns: everything running ends together.
+/** Ends jobs in turns: everything running ends together. `ends` are exit codes, one per run. */
 function play(src: string, ends: Record<string, string> = {}) {
-  const g = G.load(src),
-    p = G.fresh(),
-    how = Object.fromEntries(Object.entries(ends).map(([n, s]) => [n, G.read(s)]));
-  G.start(g, p);
-  for (let k = 0; k < 200 && G.active(g, p).length; k++) {
-    const go = G.active(g, p),
-      run = go.filter((a) => a.state === "running"),
-      rest = go.filter((a) => a.state === "backoff");
-    for (const a of run)
-      Object.assign(
-        a,
-        how[a.job]?.[Math.min(a.try, how[a.job].length) - 1] ?? { state: "pass", code: 0 },
-      );
-    G.advance(g, p, run, rest);
-  }
-  const ran = Object.fromEntries(
-    g.tasks.map((n) => [n, p.attempts.filter((a) => a.job === n && !a.spent).length]),
-  );
-  return { g, p, ran, says: G.summary(G.verdict(g, p)) };
+  const g = G.load(src);
+  const p = G.fresh();
+  G.advance(g, p);
+  for (let k = 0; k < 200 && !G.finished(g, p); k++) turn(g, p, ends);
+  const ran = Object.fromEntries(g.tasks.map((n) => [n, G.tries(p, n).length]));
+  const v = G.verdict(g, p);
+  return { g, p, ran, code: v.code, says: G.summary(v) };
 }
-const CI =
-  "!{check_ci test review} >> patch >> test >> review >> merge\n!{patch merge} >> tell_me\npatch { tries = 3 }\ntest { tries = 3 }\nreview { tries = 3 }";
-
-test("ci goes round until it passes", () => {
-  const r = play(CI, { check_ci: "1", test: "1, 0", review: "1, 0" });
-  expect(r.ran).toEqual({ check_ci: 1, test: 3, review: 2, patch: 3, merge: 1, tell_me: 0 });
-  expect(r.says).toBe("Run passed. Never ran: tell_me");
-});
-test("running out of tries fails the run, and what reacts to it still starts", () => {
-  const r = play(CI, { check_ci: "1", test: "1" });
-  expect(r.ran.tell_me).toBe(1);
-  expect(r.says).toBe("Run failed: patch ran out of tries. Never ran: review, merge");
-  expect(r.p.frames.flatMap((f) => f.log)).toContain("patch fail: exhausted after 3 tries");
-});
-test("a failure that a line reacts to doesn't fail the run", () => {
-  expect(play("a >> b\n!a >> c", { a: "1" }).says).toBe("Run passed. Never ran: b");
-  expect(play("a >> b", { a: "1" }).says).toBe(
-    "Run failed: nothing reacts to a failing. Never ran: b",
+function turn(g: G.Graph, p: G.Progress, ends: Record<string, string>) {
+  const go = G.active(g, p);
+  const run = go.filter((a) => a.state === "running");
+  for (const a of run) {
+    const codes = G.read(ends[a.job] ?? "0");
+    finish(a, codes[Math.min(a.n, codes.length) - 1]);
+  }
+  G.advance(
+    g,
+    p,
+    run,
+    go.filter((a) => a.state === "backoff"),
   );
-  expect(play("a[2] >> b", { a: "1" }).says).toContain("nothing reacts to a");
+}
+const finish = (a: G.Attempt, code: number) =>
+  Object.assign(a, { state: code ? "fail" : "pass", code });
+
+const CI = `fix = patch >> test >> review
+fix { tries = 3 }
+check_ci[1] >> fix >> merge >> 0
+! >> tell_me
+[] >> cleanup`;
+
+test("a chain is tried again from the top until it passes", () => {
+  const r = play(CI, { check_ci: "1", test: "1, 0", review: "1, 0" });
+  expect(r.ran).toEqual({
+    fix: 3,
+    patch: 3,
+    test: 3,
+    review: 2,
+    check_ci: 1,
+    merge: 1,
+    tell_me: 0,
+    cleanup: 1,
+  });
+  expect(r.says).toBe("Ended with 0. Never ran: tell_me");
 });
-test("two lines into a job don't run it twice, and a loop leaves other jobs alone", () => {
-  expect(play("a >> c\nb >> c").ran.c).toBe(1);
-  expect(
-    play("p >> {t lint}\n!t >> p\n{t lint} >> done\np { tries = 2 }\nt { tries = 2 }", {
-      t: "1, 0",
-    }).ran,
-  ).toEqual({ p: 2, t: 2, lint: 1, done: 1 });
+test("a chain that gives up fails the graph, and nothing after it starts", () => {
+  const r = play(CI, { check_ci: "1", test: "1" });
+  expect(r.ran).toMatchObject({ test: 3, review: 0, merge: 0, tell_me: 1, cleanup: 1 });
+  expect(r.says).toBe("Ended with 1: check_ci, fix failed. Never ran: review, merge");
 });
-test("groups and counts", () => {
+test("nothing to do is a pass, and a code nobody expected is passed on", () => {
+  expect(play(CI).ran).toMatchObject({ fix: 0, merge: 0, tell_me: 0, cleanup: 1 });
+  expect(play(CI).code).toBe(0);
+  expect(play(CI, { check_ci: "7" })).toMatchObject({ code: 7, ran: { fix: 0, tell_me: 1 } });
+});
+test("nothing sees a failure until the last try", () => {
+  const src = "fetch >> load\n!fetch >> use_cache >> 0\nfetch { tries = 3 }";
+  expect(play(src, { fetch: "1, 1, 0" })).toMatchObject({
+    code: 0,
+    ran: { fetch: 3, load: 1, use_cache: 0 },
+  });
+  expect(play(src, { fetch: "22" })).toMatchObject({
+    code: 0,
+    ran: { fetch: 3, load: 0, use_cache: 1 },
+  });
+  expect(play("w = a >> b\nw { tries = 2 }\nb { tries = 3 }", { b: "1" }).ran).toEqual({
+    w: 2,
+    a: 2,
+    b: 6,
+  });
+});
+test("a failure stays a failure unless its line ends with a number", () => {
+  const code = (src: string, ends: Record<string, string>) => play(src, ends).code;
+  expect(code("a >> b\n!a >> c", { a: "5" })).toBe(5);
+  expect(code("a >> b\n!a >> c >> 0", { a: "5" })).toBe(0);
+  expect(code("a >> b\n!a >> c >> 3", { a: "5" })).toBe(3);
+  expect(code("a >> b\n!a >> c >> 3", { a: "5", c: "6" })).toBe(5); // the number was never reached
+  expect(code("a >> b\n!a >> c >> 0\nother", { a: "5", other: "9" })).toBe(9); // and only covers its own failure
+  expect(code("a >> 3", {})).toBe(3);
+  expect(code("db >> t\nt[] >> drop", { t: "7" })).toBe(7);
+  expect(code("w = a >> !b >> c >> 4\nw[4] >> d >> 0", { b: "1" })).toBe(0);
+});
+test("lines about the whole graph wait for everything, and see its code", () => {
+  const src =
+    "a >> b\n!a >> c >> 3\n[] >> always\n! >> failed\n[3] >> three\n[4] >> four\n>> passed >> next";
+  expect(play(src, { a: "1" }).ran).toMatchObject({
+    always: 1,
+    failed: 1,
+    three: 1,
+    four: 0,
+    passed: 0,
+    next: 0,
+  });
+  expect(play(src).ran).toMatchObject({ always: 1, failed: 0, three: 0, passed: 1, next: 1 });
+  const { p } = play("a >> b >> c\nlong\n[] >> clean", { a: "1" });
+  expect(p.frames.findIndex((f) => f.set.clean)).toBeGreaterThanOrEqual(
+    p.frames.findIndex((f) => f.set.long?.state === "pass"),
+  );
+  expect(play("a\n[] >> clean", { a: "2", clean: "9" }).code).toBe(2);
+  expect(play("a\n[] >> clean", { clean: "9" }).code).toBe(9);
+  expect(play("a\n! >> tell >> 5", { a: "2" }).code).toBe(5);
+  expect(play("a\n! >> tell >> 0", { a: "2" }).code).toBe(0);
+});
+test("groups, counts and codes", () => {
   const votes = (s: string, e: Record<string, string>) =>
     play(`{a b c}${s} >> yes\n!{a b c}${s} >> no`, e).ran;
   expect(votes("", {})).toMatchObject({ yes: 1, no: 0 });
@@ -62,165 +116,194 @@ test("groups and counts", () => {
   expect(votes(" > 1", { a: "1" })).toMatchObject({ yes: 1, no: 0 });
   expect(votes(" >= 2", { a: "1", b: "1" })).toMatchObject({ yes: 0, no: 1 });
   expect(play("{!a !b} >> c", { a: "1" }).ran.c).toBe(0);
-  expect(play("{!a !b} >> c", { a: "1", b: "1" }).ran.c).toBe(1);
+  expect(play("{a[] b[]} >> c", { a: "1" }).ran.c).toBe(1);
+  expect(play("a[2] >> x\na[0 3] >> y\na[] >> z", { a: "3" }).ran).toMatchObject({
+    x: 0,
+    y: 1,
+    z: 1,
+  });
+  expect(play("s >> {a b c} > 1 >> d", { a: "1" }).ran.d).toBe(1);
+  expect(play("a >> c\nb >> c").ran.c).toBe(1);
+  expect(play("both = {a b}\nboth { tries = 2 }\nboth >> c", { b: "1, 0" }).ran).toEqual({
+    both: 2,
+    a: 2,
+    b: 2,
+    c: 1,
+  });
 });
-test("exit codes and JSON", () => {
-  expect(play("a[2] >> x\na[3] >> y\n!a >> z", { a: "2" }).ran).toMatchObject({ x: 1, y: 0, z: 1 });
-  const e = { a: '{"risk": 3, "s": {"t": "ok"}, "list": []}' };
-  expect(
-    play(
-      "a[risk < 4 & s.t == ok] >> x\na[list | risk > 9] >> y\na[!list] >> z\n!a[risk < 4] >> w",
-      e,
-    ).ran,
-  ).toMatchObject({ x: 1, y: 0, z: 1, w: 0 });
-});
-test("a loop waits for the rest of it to finish", () => {
-  const g = G.load(
-      "p >> {t l} >> done\n!{t l} >> p\np { tries = 2 }\nt { tries = 2 }\nl { tries = 2 }",
-    ),
-    p = G.fresh();
-  G.start(g, p);
-  const end = (n: string, code = 0) =>
-    G.advance(g, p, [Object.assign(G.current(p, n)!, { state: code ? "fail" : "pass", code })]).map(
-      (a) => a.job,
-    );
+test("a chain lets what's running finish before it's tried again", () => {
+  const g = G.load("w = p >> {t l}\nw { tries = 2 }\nw >> done");
+  let p = G.fresh();
+  const names = (as: G.Attempt[]) => as.map((a) => a.job);
+  const end = (n: string, code = 0) => {
+    p = JSON.parse(JSON.stringify(p)); // it can be saved at any point
+    return names(G.advance(g, p, [finish(G.current(p, n)!, code)]));
+  };
+  expect(names(G.advance(g, p))).toEqual(["p"]);
   expect(end("p")).toEqual(["t", "l"]);
   expect(end("t", 1)).toEqual([]);
-  expect(p.later.length).toBe(1);
-  const saved = JSON.parse(JSON.stringify(p));
-  Object.assign(p, saved);
-  expect(end("l", 1)).toEqual(["p"]);
-  expect(G.states(g, p)).toMatchObject({ t: "waiting", l: "waiting", p: "running" });
+  expect(end("l")).toEqual(["p"]);
+  expect(G.states(g, p)).toMatchObject({ w: "running", p: "running", t: "waiting", l: "waiting" });
   expect(end("p")).toEqual(["t", "l"]);
   expect(end("l")).toEqual([]);
   expect(end("t")).toEqual(["done"]);
 });
+test("part of a run can be forgotten and run again", () => {
+  const r = play(CI, { check_ci: "1", test: "1" });
+  G.forget(r.g, r.p, ["test"]); // means the chain it's in
+  G.advance(r.g, r.p);
+  while (!G.finished(r.g, r.p)) turn(r.g, r.p, {});
+  expect(G.verdict(r.g, r.p).code).toBe(0);
+  const count = (n: string) => G.tries(r.p, n).length;
+  expect(["check_ci", "fix", "merge", "tell_me", "cleanup"].map(count)).toEqual([1, 4, 1, 1, 2]);
+});
 
 let seed = 20261225;
-const R = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 12) % n,
-  pick = <T>(a: T[]) => a[R(a.length)];
+const R = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 12) % n;
+const pick = <T>(a: T[]) => a[R(a.length)];
 test("random graphs, with jobs ending in any order, always finish and keep the rules", () => {
-  let loops = 0,
-    waits = 0;
+  let [again, numbers, chains] = [0, 0, 0];
   for (let i = 0; i < 10000; i++) {
-    const T = ["a", "b", "c", "d", "e", "f"].slice(0, 2 + R(5)),
-      one = (): string => pick([pick(T), "!" + pick(T), `${pick(T)}[2]`, `${pick(T)}[x < 3]`]);
-    const side = () =>
-      pick([
-        one,
-        () => `{${one()} ${one()}}`,
-        () => `!{${one()} ${one()} ${one()}} > 1`,
-        () => `${one()} | ${one()}`,
-      ])();
-    const src = [
-      T.join(" >> "),
-      ...Array.from({ length: 1 + R(4) }, () => `${side()} >> ${pick(T)}`),
-      ...T.filter(() => R(4)).map(
-        (n) => `${n} { tries = ${2 + R(3)}${R(3) ? "" : ' backoff = linear "1m"'} }`,
-      ),
-    ].join("\n");
-    const g = G.load(src);
+    const T = ["a", "b", "c", "d", "e", "f", "g", "h"].slice(0, 3 + R(6));
+    const cut = R(3) ? 2 + R(T.length - 2) : 0; // the first few may be a chain
+    const top = [...(cut ? ["w"] : []), ...T.slice(cut)];
+    const inner = T.slice(0, cut).map((n, k) =>
+      k && k < cut - 1 ? pick([n, "!" + n, n + "[]"]) : n,
+    );
+    const src = cut ? [`w = ${inner.join(" >> ")}${R(3) ? "" : ` >> ${pick([0, 3])}`}`] : [];
+    const one = (n: string) => pick([n, n, "!" + n, `${n}[2]`, `${n}[]`, `${n}[0 1]`]);
+    top.slice(1).forEach((n, k) => {
+      const before = top.slice(0, k + 1);
+      const some = () => one(pick(before));
+      const side = pick([
+        some,
+        some,
+        () => `{${some()} ${some()}}`,
+        () => `{${some()} ${some()} ${some()}} > 1`,
+        () => `!{${pick(before)} ${pick(before)}}`,
+      ]);
+      for (let x = R(3); x; x--)
+        src.push(`${side()} >> ${n}${R(3) ? "" : ` >> ${pick([0, 3, 4])}`}`);
+      if (!src.some((l) => l.includes(n))) src.push(n);
+    });
+    if (!R(3)) src.push(`${pick(["", "!", "[]", "[3]"])} >> late${R(2) ? "" : " >> 5"}`);
+    for (const n of [...T, ...(cut ? ["w"] : [])])
+      if (!R(3)) src.push(`${n} { tries = ${2 + R(2)}${R(3) ? "" : ' backoff = "1m"'} }`);
+    let g: G.Graph;
+    try {
+      g = G.load(src.join("\n"));
+    } catch (e) {
+      throw Error(`${(e as Error).message}\n${src.join("\n")}`);
+    }
     let p = G.fresh();
-    G.start(g, p);
-    for (let k = 0; ; k++) {
-      if (k > 300) throw Error("never ends:\n" + src);
+    G.advance(g, p);
+    const why = (m: string) =>
+      Error(`${m}:\n${src.join("\n")}\n${p.frames.flatMap((f) => f.log).join("\n")}`);
+    for (let k = 0; !G.finished(g, p); k++) {
       const go = G.active(g, p);
-      if (!go.length) break;
-      const a = pick(go),
-        had = p.later.length;
+      if (k > 500 || !go.length) throw why("It never ends");
+      const a = pick(go);
       if (a.state === "backoff") G.advance(g, p, [], [a]);
-      else {
-        Object.assign(
-          a,
-          pick([
-            { state: "pass", code: 0 },
-            { state: "pass", code: 0, json: { x: R(5) } },
-            { state: "fail", code: 1 },
-            { state: "fail", code: 2 },
-          ]),
-        );
-        G.advance(g, p, [a]);
-      }
-      if (p.later.length > had) waits++;
+      else G.advance(g, p, [finish(a, pick([0, 0, 0, 1, 2]))]);
       p = JSON.parse(JSON.stringify(p));
     }
-    const all = src + "\n" + p.frames.flatMap((f) => f.log).join("\n");
-    if (p.later.length) throw Error("left hanging:\n" + all);
     for (const n of g.tasks) {
-      const ran = p.attempts.filter(
-        (x) => x.job === n && (x.state === "pass" || x.state === "fail") && !x.spent,
-      ).length;
-      if (ran > 1) loops++;
-      if (ran > g.jobs.get(n)!.tries) throw Error(`${n} ran ${ran} times:\n${all}`);
-      if (ran > 1 && !together(g, n, n)) throw Error(`${n} isn't in a loop but ran twice:\n${all}`);
+      const { tries, scope } = g.jobs.get(n)!;
+      const ran = G.tries(p, n).length;
+      if (ran > tries * (scope ? g.jobs.get(scope)!.tries : 1)) throw why(`${n} ran ${ran} times`);
+      if (ran > 1) again++;
+      if (g.jobs.get(n)!.holds && ran) chains++;
     }
+    const { code } = G.verdict(g, p);
+    const failed = g.tasks.some((n) => !g.jobs.get(n)!.scope && G.current(p, n)?.state === "fail");
+    const reached = p.reached.filter((r) => !r.scope);
+    if (reached.length) numbers++;
+    if (code && !failed && !reached.some((r) => r.end)) throw why("It failed for no reason");
+    if (!code && failed && !reached.length) throw why("It hid a failure");
     G.mermaid(g, p);
     G.mermaid(g, p, { detail: true, replay: false });
   }
-  console.log(`${loops} jobs went round again, ${waits} loops had to wait`);
-  expect(loops).toBeGreaterThan(500);
-  expect(waits).toBeGreaterThan(50);
+  console.log(`${again} jobs tried again, ${chains} chains, ${numbers} graphs reached a number`);
+  expect(again).toBeGreaterThan(5000);
+  expect(chains).toBeGreaterThan(5000);
+  expect(numbers).toBeGreaterThan(2000);
 });
 
 test("questions", () => {
-  const { g, p } = play(CI, { check_ci: "1" }),
-    ask = (q: string) => {
-      const v = G.query(g, q, G.ends(g, p));
-      return v.yes ?? v.jobs.join(" ");
-    };
+  const { g, p } = play(CI, { check_ci: "1" });
+  const ask = (q: string) => {
+    const v = G.query(g, q, G.codes(g, p));
+    return v.yes ?? v.jobs.join(" ");
+  };
   expect(
-    ["!check_ci", "{test review}", "!test", ".patch", "patch.", ":patch", "merge:"].map(ask),
-  ).toEqual([
-    true,
-    true,
-    false,
-    "check_ci test review",
-    "test tell_me",
-    "check_ci test review patch",
-    "tell_me",
+    ["!check_ci", "{test review}", "!test", "check_ci[1 2]", "tell_me[]", "!", "[]"].map(ask),
+  ).toEqual([true, true, false, true, false, false, true]);
+  expect(["fix.", ".fix", ":merge", "patch:"].map(ask)).toEqual([
+    "merge",
+    "check_ci",
+    "fix check_ci",
+    "test review",
   ]);
   expect(() => ask("nope")).toThrow("There's no job called nope");
-  expect(() => ask("test & review")).toThrow("use braces");
+  expect(() => ask("a >> b")).toThrow("one side of the arrow");
 });
 test("mistakes are explained", () => {
   for (const [src, says] of [
-    ["a | b", "the arrow is >>"],
-    ["a[pass] >> b", "Write just a"],
-    ["a[fail] >> b", "Write !a"],
+    ["a | b >> c", "a line for each"],
     ["*{a b} >> c", "drop the *"],
-    ["a >> b | c", "use {a b} to start both"],
+    ["{a & b} >> c", "use braces"],
+    ["!(a b) >> c", "with braces"],
+    ["a[risk < 4] >> b", "only holds exit codes"],
+    ["a[pass] >> b", "only holds exit codes"],
+    ["a[300] >> b", "0 to 255"],
+    ["a >> 200", "0 to 125"],
+    ["a >> b\n  >> c >>", "Line 2: Expected a job's name"],
+    ["!a[3] >> b", "not both"],
+    ["!!a >> b", "One ! is enough"],
+    ["!{a !b} >> c", "use plain names"],
+    ["{a {b c}} >> d", "can't hold another group"],
+    ["{a b} > 2 >> c", "only 2"],
+    ["{a b", "needs a closing }"],
     ["a >> !b", "does nothing"],
-    ["a[tries] = 3", "Settings go in a block"],
+    ["a >> {b c d} > 1", "does nothing"],
+    ["!a", "starts nothing"],
+    ["3 >> a", "only end a line"],
+    ["a >> [] >> b", "Expected a job's name or a number"],
+    ["a >> 3 >> b", "Didn't expect >>"],
+    ["a >> b >> a", "again = a >> b, with again { tries = 3 }"],
+    ["!a >> a", "To retry it, use a { tries = 3 }"],
     ['a = "x"', "Settings go in a block"],
+    ["a[tries] = 3", "only holds exit codes"],
     ["a { rounds = 3 }", "no setting called rounds"],
     ["a { tries = 0 }", "1 or more"],
-    ["a & b >> c", "use braces"],
-    ["!(a & b) >> c", "with braces"],
-    ["{a b", "needs a closing }"],
-    ["a >>", "Expected a job's name"],
-    ["a[x = 1] >> b", "Compare with =="],
-    ["a[x < big] >> b", "needs a number"],
-    ["{a b} > 2 >> c", "only 2"],
     ["a { tries = 1 }\na { tries = 2 }", "Line 2: a already has a block"],
     ['a { timeout = "10 parsecs" }', "A time is a number"],
     ['a { cron = "61 * * * *" }', "out of range"],
     ['a { backoff = often "1s" }', "exponential or linear"],
-    ["a { when = b }", "no setting called when"],
-    ['a { run = "\\d" }', "backslash"],
+    ["w = a", "at least two jobs"],
+    ["w = [] >> a", "has to start with a job"],
+    ["w = a >> b\nw = c >> d", "named twice"],
+    ["w = a >> b\nv = b >> c", "already inside w"],
+    ["w = a >> b\nv = w >> c", "is a named chain too"],
+    ["w = a >> w", "can't hold itself"],
+    ["w = a >> b\nb >> c", "b is inside w, so use w here"],
+    ['w = a >> b\nw { run = "x" }', "only takes tries and backoff"],
   ])
     expect(() => G.load(src)).toThrow(says);
 });
+test("the graphs in this folder load", () => {
+  for (const f of readdirSync(".").filter((f) => f.endsWith(".graph")))
+    G.load(readFileSync(f, "utf8"));
+});
 test("times", () => {
   const p = (how: "fixed" | "linear" | "exponential", most?: string) =>
-    [1, 2, 3, 4]
-      .map((k) => pause({ how, first: "0.1s", most }, k))
-      .join(" ")
-      .trim();
+    [2, 3, 4].map((k) => pause({ how, first: "0.1s", most }, k)).join(" ");
   expect([p("fixed"), p("linear"), p("exponential", "0.3s")]).toEqual([
     "0.1s 0.1s 0.1s",
     "0.1s 0.2s 0.3s",
     "0.1s 0.2s 0.3s",
   ]);
+  expect(pause({ how: "fixed", first: "1m" }, 1)).toBe("");
   const c = cron("*/15 9-17 * * 1-5");
   expect([
     c(new Date(2026, 11, 25, 9, 30)),
@@ -230,16 +313,13 @@ test("times", () => {
 });
 test("the chart says what happened on each try", () => {
   const { g, p } = play(CI, { check_ci: "1", test: "1, 0" });
-  p.attempts.find((a) => a.job === "test")!.said = 'want "<b>" | got [1]';
+  G.tries(p, "test")[0].said = 'want "<b>" | got [1]';
   const s = G.mermaid(g, p, { detail: true, replay: false });
   expect(s).toContain(
     "test<br/>1. fail, exit 1<br/>want #34;#60;b#62;#34; #124; got #91;1#93;<br/>2. pass",
   );
-  expect(s).toContain("tell_me<br/>hasn't run");
+  expect(s).toContain('subgraph fix["fix, try 2, pass"]');
+  expect(s).toContain("tell_me<br/>never ran");
   expect(s).not.toContain("run:");
-  const l = play("s >> t\n!s >> f >> s\ns { tries = 2 }", { s: "1, 0" });
-  expect(G.states(l.g, l.p).f).toBe("waiting");
-  for (const detail of [true, false])
-    expect(G.mermaid(l.g, l.p, { detail })).toContain("class s,t,f pass");
-  expect(G.mermaid(g, p)).toContain('test: "3 running, 4 fail exit 1');
+  expect(G.mermaid(g, p)).toContain('test: "3 running, 4 fail exit 1, 5 running, 6 pass"');
 });

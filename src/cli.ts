@@ -6,11 +6,11 @@ import { serve } from "./daemon.ts";
 import { type Run, create, going, minute, past } from "./history.ts";
 import {
   type Graph,
-  ends,
+  codes,
+  forget,
   load,
   query,
   read,
-  start,
   states,
   summary,
   told,
@@ -21,16 +21,17 @@ import { execute, recover } from "./run.ts";
 
 const HELP = `grpl run ci.graph                       run it now
   --for 2026-12-20                      what the run is for (today, if you don't say)
-  --set test=1,0                        end a job this way instead of running it, one per try, with no waiting
+  --set test=1,0                        end a job this way instead of running it, one code per run, with no waiting
 grpl resume ci.graph                    carry on a run that was cut short or stopped
-grpl again ci.graph '!test'             run part of a run again: any question, and all that follows
-grpl ask ci.graph '!{test review}'      yes or no, about how a run went. Or a. .a a: :a for the jobs around one
+grpl again ci.graph '!'                 run whatever failed again, and all that follows. Or name a job
+grpl ask ci.graph '!test'               yes or no: any left side of a line, or a. .a a: :a for the jobs around one
 grpl chart ci.graph                     print a run's Mermaid chart: what happened in each job
   --replay                              the run played back instead
 grpl history ci.graph
 grpl serve [folder]                     stay on: start runs from cron and watch, resume cut-short ones, and show them in a browser
   --port 4321
-resume, again, ask and chart take the latest run, or the last one --for something.`;
+resume, again, ask and chart take the latest run, or the last one --for something.
+The exit code is the graph's own; 2 means it never started, and 130 that you stopped it.`;
 
 const [command, ...rest] = process.argv.slice(2),
   flags: Record<string, string[]> = {},
@@ -47,10 +48,11 @@ const die = (m: string): never => {
 const [file = "", ask = ""] = plain;
 
 function mocks(g: Graph) {
-  const out: Record<string, ReturnType<typeof read>> = {};
+  const out: Record<string, number[]> = {};
   for (const a of flags.set || []) {
-    const m = /^(\w+)=(.*)$/s.exec(a) || die(`--set needs job=how it ends, not ${a}`);
+    const m = /^(\w+)=(.*)$/s.exec(a) || die(`--set needs job=exit codes, not ${a}`);
     if (!g.jobs.has(m[1])) die(`There's no job called ${m[1]}`);
+    if (g.jobs.get(m[1])!.holds) die(`${m[1]} is a named chain. Set the jobs in it`);
     try {
       out[m[1]] = read(m[2]);
     } catch (e) {
@@ -90,10 +92,10 @@ async function carry(g: Graph, run: Run) {
   for (const n of g.tasks)
     tries(run.progress, n)
       .map(line)
-      .concat(run.progress.last[n] === undefined ? ["never ran"] : [])
+      .concat(tries(run.progress, n).length ? [] : ["never ran"])
       .forEach((t, i) => console.log("  " + (i ? "" : n).padEnd(wide) + t));
   console.log("\n" + join(run.dir, "run.svg"));
-  process.exit(run.done === "pass" ? 0 : 1);
+  process.exit(run.code);
 }
 
 if (!command || command === "help" || command === "--help") {
@@ -116,7 +118,7 @@ else {
   if (command === "history")
     for (const r of past(file))
       console.log(
-        `${String(r.n).padStart(4)}  ${r.for.padEnd(18)} ${minute(new Date(r.started))}  ${(r.done || (going(r) ? "running" : "cut short")).padEnd(10)} ${Object.entries(
+        `${String(r.n).padStart(4)}  ${r.for.padEnd(18)} ${minute(new Date(r.started))}  ${(r.done === "fail" ? `exit ${r.code}` : r.done || (going(r) ? "running" : "cut short")).padEnd(10)} ${Object.entries(
           states(g, r.progress),
         )
           .filter(([, s]) => s === "fail" || s === "running")
@@ -126,7 +128,7 @@ else {
   if (command === "chart") console.log(text(g, find(), !!flags.replay));
   if (command === "ask") {
     const r = find(),
-      e = ends(g, r.progress);
+      e = codes(g, r.progress);
     let v!: ReturnType<typeof query>;
     try {
       v = query(g, ask, e);
@@ -136,6 +138,11 @@ else {
     if (v.yes !== undefined) console.log(v.yes ? "yes" : "no");
     const wide = Math.max(0, ...v.jobs.map((n) => n.length)) + 2;
     for (const n of v.jobs) {
+      if (!n)
+        console.log(
+          `  the graph${e[""] === undefined ? " isn't over" : `: ${summary(verdict(g, r.progress))}`}`,
+        );
+      if (!n) continue;
       const a = tries(r.progress, n).at(-1);
       console.log(`  ${n.padEnd(wide)}${a ? line(a) : "never ran"}`);
     }
@@ -149,8 +156,15 @@ else {
     let picked: string[] = [];
     if (command === "again") {
       try {
-        const v = query(g, ask, ends(g, p));
+        const v = query(g, ask, codes(g, p));
         picked = g.jobs.has(ask.trim()) ? v.jobs : (v.because ?? v.jobs);
+        if (picked.includes("")) {
+          const failed = Object.entries(states(g, p)).filter(
+            ([n, s]) => s === "fail" && !g.jobs.get(n)!.scope,
+          );
+          const { lost } = verdict(g, p);
+          picked = lost.length ? lost : failed.map(([n]) => n);
+        }
       } catch (e) {
         die((e as Error).message);
       }
@@ -158,21 +172,7 @@ else {
     } else if (r.done && r.done !== "stopped")
       die("That run already finished. To run part of it again, use grpl again");
     for (const n of recover(r)) console.log(`Stopped ${n}, left over from before`);
-    if (picked.length) {
-      const first = picked.filter(
-        (n, i) =>
-          !picked.some(
-            (m, k) => m !== n && g.after.get(m)!.has(n) && (!g.after.get(n)!.has(m) || k < i),
-          ),
-      ); // the rest will follow
-      for (const n of new Set(first.flatMap((n) => [n, ...g.after.get(n)!]))) {
-        delete p.now[n];
-        delete p.last[n];
-        delete p.tries[n];
-      }
-      p.later = [];
-      start(g, p, first);
-    }
+    if (picked.length) forget(g, p, picked);
     await carry(g, r);
   }
 }

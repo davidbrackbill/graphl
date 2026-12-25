@@ -1,24 +1,21 @@
-// Every day: if CI is broken, patch it, test it, review it, merge it. Three tries at most
-!{check_ci test review} >> patch >> test >> review >> merge
-!{patch merge} >> tell_me
+// Every day: if CI is broken, patch it, test it, review it and merge it. Three goes at most
+fix = patch >> test >> review
+check_ci[1] >> fix >> merge >> 0
+! >> tell_me
 
 check_ci {
   run = "python3 tasks/check_ci.py"
   cron = "0 6 * * *"
 }
-patch {
-  run = "python3 tasks/patch.py"
+fix {
   tries = 3
-  timeout = "5s"
   backoff = exponential "0.3s"
 }
-test {
-  run = "python3 tasks/test.py"
-  tries = 3
+patch {
+  run = "python3 tasks/patch.py"
+  timeout = "5s"
 }
-review {
-  run = "python3 tasks/review.py"
-  tries = 3
-}
+test { run = "python3 tasks/test.py" }
+review { run = "python3 tasks/review.py" }
 merge { run = "python3 tasks/merge.py" }
 tell_me { run = "python3 tasks/tell_me.py" }

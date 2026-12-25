@@ -2,21 +2,21 @@
 setup >> build >> {lint coverage scan}
 
 // coverage exits 3 when it's low. That opens a ticket, but doesn't stop the release
-{lint scan coverage | coverage[3]} >> {ann bob cy} > 1 >> size
-coverage[3] >> ticket
+{lint scan coverage[0 3]} >> {ann bob cy} > 1 >> size
+coverage[3] >> ticket >> 0
 
-// Two approvals are enough. Two rejections stop it
-!{ann bob cy} > 1 >> rework
-!{ann bob cy} >> note_objection
+// Two approvals are enough. Two rejections stop it, and the graph ends with 4
+!{ann bob cy} >> note_objection >> 0
+!{ann bob cy} > 1 >> rework >> 4
 
-// size exits 10 for a small change and 11 for a large one
-size[10] >> ship_now
-size[11] >> canary
-ship_now | canary >> announce
+// size exits 0 for a small change and 11 for a large one
+size >> ship_now
+size[11] >> canary >> 0
+ship_now >> announce
+canary >> announce
 
 // A flaky job tries again by itself
-!scan >> scan
 scan { tries = 3 }
 
-// Clean up once, however it ends
-announce | rework | !{setup build lint size ship_now canary} >> cleanup
+// However it ends
+[] >> cleanup

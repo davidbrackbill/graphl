@@ -4,16 +4,18 @@ import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { text } from "./chart.ts";
 import { type Process, type Run, alive, born, save, stop, write } from "./history.ts";
-import { active, advance, start, verdict } from "./step.ts";
+import { active, advance, current, finished, verdict } from "./step.ts";
 import { seconds } from "./time.ts";
-import type { Attempt, Graph, Json } from "./types.ts";
-import type { read } from "./when.ts";
+import type { Attempt, Graph } from "./types.ts";
 
+/** A job that runs too long is asked to stop, then made to after this many milliseconds. */
+const GRACE = 5000;
 /** For a failure, the first line like this says more than the last line printed. */
 const TROUBLE = /(?<!\b0 )\b(error|fail|failed|failure|exception|panic)\b/i;
 
 export interface Options {
-  mocks?: Record<string, ReturnType<typeof read>>;
+  /** Exit codes to end jobs with instead of running them, one per run. */
+  mocks?: Record<string, number[]>;
   print?: (line: string) => void;
 }
 
@@ -54,21 +56,17 @@ export async function execute(
 
   /** Runs one attempt and fills in how it ended. */
   async function work(a: Attempt) {
-    const n = a.job,
-      job = g.jobs.get(n)!,
-      end = (code: number, json?: Json, said?: string) => {
-        delete run.pids[n];
-        Object.assign(a, { state: code ? "fail" : "pass", code, json, said, ended: Date.now() });
-        write(join(dir, n + ".json"), JSON.stringify(json ?? null));
-      };
+    const n = a.job;
+    const job = g.jobs.get(n)!;
+    const end = (code: number, said?: string) => {
+      delete run.pids[n];
+      Object.assign(a, { state: code ? "fail" : "pass", code, said, ended: Date.now() });
+    };
     a.began = Date.now();
     await null;
-    if (mocks[n]) {
-      const m = mocks[n][Math.min(a.try, mocks[n].length) - 1];
-      return end(m.code, m.json);
-    }
+    if (mocks[n]) return end(mocks[n][Math.min(a.n, mocks[n].length) - 1]);
     if (!job.run) return end(0);
-    const path = join(dir, `${n}.${a.try}.log`),
+    const path = join(dir, `${n}.${a.n}.log`),
       logs = [createWriteStream(path), createWriteStream(join(dir, n + ".log"))];
     const c = Bun.spawn(["/bin/sh", "-c", job.run], {
       cwd: here,
@@ -81,6 +79,7 @@ export async function execute(
         JOB: n,
         TRY: String(a.try),
         TRIES: String(job.tries),
+        CHAIN_TRY: String((job.scope && current(p, job.scope)?.try) || 1),
         RUN_FOR: run.for,
         RUN_DIR: dir,
       },
@@ -88,7 +87,8 @@ export async function execute(
     const me = { pid: c.pid, born: born(c.pid) };
     let last = "",
       trouble = "",
-      late = false;
+      late = false,
+      force: Timer | undefined;
     live.add(me);
     run.pids[n] = me;
     save(run);
@@ -98,18 +98,18 @@ export async function execute(
         : setTimeout(
             () => {
               late = true;
-              stop(me);
+              stop(me, "SIGTERM");
+              force = setTimeout(() => stop(me), GRACE);
             },
             seconds(job.timeout) * 1000,
           );
-    // Keep the last full line of each stream: stdout's may be JSON, and either says what happened.
+    // The last line printed, or the first that names an error, says what happened.
     const listen = async (s: ReadableStream<Uint8Array>) => {
       const words = new TextDecoder();
-      let rest = "",
-        mine = "";
+      let rest = "";
       const hear = (l: string) => {
         l = l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim();
-        if (l) mine = last = l;
+        if (l) last = l;
         if (!trouble && TROUBLE.test(l)) trouble = l;
       };
       for await (const x of s) {
@@ -119,31 +119,18 @@ export async function execute(
         ls.forEach(hear);
       }
       hear(rest);
-      return mine;
     };
-    const [out] = await Promise.all([listen(c.stdout), listen(c.stderr)]);
+    await Promise.all([listen(c.stdout), listen(c.stderr)]);
     await c.exited;
     clearTimeout(clock);
+    clearTimeout(force);
     live.delete(me);
     await Promise.all(logs.map((l) => new Promise((done) => l.end(done))));
-    if (late) return end(124, undefined, `stopped after ${job.timeout}`);
+    if (late) return end(124, `stopped after ${job.timeout}`);
     const code = c.signalCode
       ? 128 + (constants.signals[c.signalCode as NodeJS.Signals] ?? 0)
       : c.exitCode!;
-    let json: Json | undefined;
-    try {
-      const x = JSON.parse(out) as Json;
-      if (x && typeof x === "object" && !Array.isArray(x)) json = x;
-    } catch {}
-    end(
-      code,
-      json,
-      c.signalCode
-        ? `stopped by ${c.signalCode}`
-        : json && last === out
-          ? undefined
-          : (code && trouble) || last || undefined,
-    );
+    end(code, c.signalCode ? `stopped by ${c.signalCode}` : (code && trouble) || last || undefined);
   }
 
   // Jobs end in their own time. Each one moves the run on.
@@ -156,8 +143,7 @@ export async function execute(
           a.due ??= Date.now() + (mocks[a.job] ? 0 : seconds(a.wait!) * 1000);
           sleep(a, () => {
             open--;
-            if (p.now[a.job] === a.id && a.state === "backoff") move([], [a]);
-            else if (!open) done();
+            move([], [a]);
           });
         } else
           work(a)
@@ -170,28 +156,29 @@ export async function execute(
     };
     const move = (ended: Attempt[], rested: Attempt[]) => {
       try {
-        const next = advance(g, p, ended, rested);
-        launch(next);
+        launch(advance(g, p, ended, rested));
         note();
         if (!open) done();
       } catch (e) {
         fail(e);
       }
     };
-    // Timers can't be longer than about 24 days, and a cancelled wait shouldn't keep the run open.
+    // Timers can't be longer than about 24 days.
     const sleep = (a: Attempt, then: () => void) => {
       const left = a.due! - Date.now();
-      if (left <= 0 || p.now[a.job] !== a.id) then();
-      else setTimeout(() => sleep(a, then), Math.min(left, 250));
+      if (left <= 0) then();
+      else setTimeout(() => sleep(a, then), Math.min(left, 1e9));
     };
+    // Carry on with what a run that was cut short was doing, or start whatever can start.
     const left = active(g, p);
-    launch(left.length ? left : p.frames.length ? [] : start(g, p));
+    launch(left.length || finished(g, p) ? left : advance(g, p));
     note();
     if (!open) done();
   });
   process.off("SIGINT", quit);
   process.off("SIGTERM", quit);
-  run.done = verdict(g, p).done;
+  run.code = verdict(g, p).code;
+  run.done = run.code ? "fail" : "pass";
   run.ended = Date.now();
   note();
   return run;

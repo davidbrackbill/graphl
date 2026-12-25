@@ -1,19 +1,23 @@
-export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
-
-/** What's inside a job's [ ]: its exit code, or questions about its JSON. */
-export type Test =
-  | { op: "code"; v: number }
-  | { op: "has"; path: string[] }
-  | { op: "is"; path: string[]; c: string; v: string | number }
-  | { op: "not"; a: Test }
-  | { op: "all"; items: Test[] }
-  | { op: "any"; items: Test[] };
-
-/** What's left of >>. "some" needs at least n of its items. */
-export type When =
-  | { op: "job"; v: string; fail: boolean; test?: Test; line: number }
-  | { op: "all" | "any"; items: When[]; group?: boolean }
-  | { op: "some"; items: When[]; n: number; group?: boolean };
+/** One job, and the codes it has to end with. No name means the whole graph. */
+export interface Term {
+  job: string;
+  codes: number[];
+  /** Any code but these. !a is any but 0, and a[] is any but none. */
+  not: boolean;
+}
+/** What's left of >>. At least `need` of its terms have to hold. */
+export interface When {
+  terms: Term[];
+  need: number;
+  group: boolean;
+}
+/** Starts a job, or ends the graph with a number. `scope` is the named chain it's in, or "". */
+export interface Line {
+  when: When;
+  to?: string;
+  end?: number;
+  scope: string;
+}
 
 export interface Backoff {
   how: "fixed" | "linear" | "exponential";
@@ -27,18 +31,18 @@ export interface Job {
   backoff?: Backoff;
   cron?: string;
   watch?: string;
-}
-export interface Line {
-  when: When;
-  to: string;
+  /** The named chain this job is in. */
+  scope: string;
+  /** For a named chain, the jobs in it. */
+  holds?: string[];
 }
 export interface Edge {
   a: string;
   b: string;
   label: string;
 }
-
 export interface Graph {
+  /** Jobs and named chains, in the order they're written. */
   tasks: string[];
   jobs: Map<string, Job>;
   lines: Line[];
@@ -47,36 +51,29 @@ export interface Graph {
   prev: Map<string, Set<string>>;
   /** Everything that can follow each job. */
   after: Map<string, Set<string>>;
-  /** Jobs that start by themselves. */
-  first: string[];
 }
 
 export type State = "waiting" | "backoff" | "running" | "pass" | "fail";
-export interface End {
-  state: State;
-  code?: number;
-  json?: Json;
-}
-export type Ends = Record<string, End | undefined>;
-
-/** One go at a job. */
-export interface Attempt extends End {
+/** One go at a job, or at a named chain. */
+export interface Attempt {
   id: number;
   job: string;
+  /** Which try this is. Starts from 1 again when the chain around it does. */
   try: number;
+  /** Which run of this job it is, counting every try of the chain around it. Names its log. */
+  n: number;
+  state: State;
+  code?: number;
   /** Every attempt that led to this one, however far back. */
   from: number[];
-  /** Some line reacted to how it ended. */
-  seen?: boolean;
-  /** It never ran: a loop came back, but the tries were used up. */
-  spent?: boolean;
-  /** Its backoff, such as "2m". */
+  /** Its place in the order things ended. */
+  order?: number;
+  /** How long it waits before starting, such as "2m", and when that's over. */
   wait?: string;
-  /** When that wait is over. */
   due?: number;
   began?: number;
   ended?: number;
-  /** The last thing it printed, or why it was stopped. */
+  /** The most telling thing it printed, or why it was stopped. */
   said?: string;
 }
 /** One moment of a run: what changed, and which edges fired. */
@@ -85,15 +82,14 @@ export interface Frame {
   set: Record<string, { state: State; text?: string }>;
   fired: [string, string][];
 }
-
 /** Where a run is. Plain JSON, so it can be saved and picked up again. */
 export interface Progress {
   attempts: Attempt[];
-  /** The attempt that counts for each job. Going round a loop clears the rest of the loop. */
+  /** The attempt that counts for each job. */
   now: Record<string, number>;
-  last: Record<string, number>;
-  tries: Record<string, number>;
-  /** Loops waiting for the rest of the loop to finish. */
-  later: { to: string; causes: number[] }[];
+  /** Lines that ended their graph or chain with a number, and the attempts that led there. */
+  reached: { line: number; end: number; scope: string; from: number[] }[];
+  /** Set once everything but lines about the whole graph is done: its code, and where that part ended. */
+  over?: { code: number; attempts: number; reached: number };
   frames: Frame[];
 }

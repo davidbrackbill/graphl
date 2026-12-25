@@ -516,118 +516,130 @@
           NS = "http://www.w3.org/2000/svg";
         const EX = {
           "Fix a broken build": [
-            `// Go round until the review passes, three tries at most
-!{check_ci test review} >> patch >> test >> review >> merge
-!{patch merge} >> tell_me
+            `// A name makes several jobs into one, so they can be tried again together
+fix = patch >> test >> review
+check_ci[1] >> fix >> merge >> 0
+! >> tell_me
 
-patch { tries = 3 }
-test { tries = 3 }
-review { tries = 3 }`,
-            ["!{check_ci test review}", ".patch", "patch:", ":merge"],
+fix { tries = 3 }`,
+            ["fix", "!check_ci", "!", ".fix"],
             { check_ci: "1", test: "1, 0", review: "1, 0" },
           ],
           "Give up after three tries": [
-            `!{check_ci test} >> patch >> test >> merge
-!patch >> tell_me
+            `fix = patch >> test
+check_ci[1] >> fix >> merge >> 0
+! >> tell_me
 
-patch { tries = 3 }
-test { tries = 3 }`,
-            ["!patch", "merge", ".tell_me"],
+fix { tries = 3 }`,
+            ["!fix", "merge[]", "!"],
             { check_ci: "1", test: "1" },
           ],
-          "Retry with backoff": [
-            `!fetch >> fetch >> load
-!load >> alert
+          "Retry, then fall back": [
+            `fetch >> load
+!fetch >> use_cache >> 0
 
-// Waits 1m, then 2m, then 4m
+// Waits 1m, then 2m. Nothing else sees a failure until the last try
 fetch {
   run = "curl -f example.com/data"
-  tries = 4
+  tries = 3
   backoff = exponential "1m"
 }`,
-            ["fetch", "!fetch", "fetch:"],
-            { fetch: "22, 22, 22, 0" },
+            ["!fetch", "use_cache", "fetch:"],
+            { fetch: "22" },
           ],
-          "Only with approval": [
-            `build >> test
-ask_ana
-!ask_ana >> tell_me
-{test ask_ana} >> deploy`,
-            ["ask_ana", "{test ask_ana}", ".deploy"],
-            {},
+          "Deploy or roll back": [
+            `build >> deploy >> smoke
+
+// The graph ends with 3 if it had to roll back
+!deploy >> rollback >> 3
+
+[3] >> open_ticket
+>> announce`,
+            ["deploy", "[3]", "[]"],
+            { deploy: "1" },
+          ],
+          "Always clean up": [
+            `create >> train >> score
+
+// About the whole graph, once everything else is over
+[] >> remove
+! >> tell_me`,
+            ["score[]", "!", "[]"],
+            { train: "1" },
+          ],
+          "Clean up after one part": [
+            `work = train >> score
+create_db >> work >> publish
+work[] >> drop_db
+
+work { tries = 2 }`,
+            ["work[]", ".drop_db", "work:"],
+            { score: "1, 0" },
           ],
           "Pick a path from an exit code": [
             `// sort exits 10 for a bug, 11 for a question,
 // 12 for spam and 13 for a duplicate
 ticket >> sort
-sort[10] >> fix
-sort[11] >> reply
-sort[12] | sort[13] >> close`,
-            ["sort[10]", "sort[12] | sort[13]", "sort.", ".close"],
+sort[10] >> fix >> 0
+sort[11] >> reply >> 0
+sort[12 13] >> close >> 0`,
+            ["sort[10]", "sort[12 13]", "sort.", ".close"],
             { sort: "10" },
-          ],
-          "Wait for all, or for any": [
-            `build >> {lint test docs} >> release
-!{lint test docs} >> tell_me`,
-            ["{lint test docs}", "!{lint test docs}", ".release"],
-            { docs: "1" },
           ],
           "Two votes out of three": [
             `// Exit 0 is a yes, anything else a no
 build >> {ann bob cy} > 1 >> publish
-!{ann bob cy} > 1 >> rework
-
-// Without this, one no would fail the run
-!{ann bob cy} >> note_objection`,
+!{ann bob cy} >> note_objection >> 0
+!{ann bob cy} > 1 >> rework >> 4`,
             ["{ann bob cy} > 1", "!{ann bob cy} > 1", ".publish"],
             { bob: "1" },
           ],
           "Warn without stopping": [
             `// coverage exits 3 when it's under 80%
 build >> coverage
-coverage | coverage[3] >> release
-coverage[3] >> ticket`,
-            ["coverage[3]", "coverage", "coverage."],
+coverage[0 3] >> release
+coverage[3] >> ticket >> 0`,
+            ["coverage[3]", "coverage[0 3]", "coverage."],
             { coverage: "3" },
           ],
-          "Always clean up": [
-            `create >> train >> score >> report
-
-// Once, however it ends
-!{train score} | score >> remove`,
-            ["!{train score} | score", ".remove", "create:"],
-            { train: "1" },
-          ],
-          "A failure nobody handles": [
+          "A failure nobody covers": [
             `build >> {test lint}
 test >> deploy
-!test >> tell_me`,
-            ["!lint", "!test", "lint:"],
-            { lint: "1" },
+
+// Reacting isn't enough. The graph still ends with lint's code
+!lint >> tell_me`,
+            ["!lint", "{test lint}", "!"],
+            { lint: "2" },
           ],
         };
         const REF = [
           ["Lines"],
-          ["a >> b", "When a passes, start b. Always"],
-          ["!a >> b", "When a fails"],
+          ["a >> b", "When a passes, start b"],
+          ["!a >> b", "When a has failed for good"],
+          ["a[3]   a[0 3]   a[]", "Ended with 3; with 0 or 3; with anything"],
           ["{a b} >> c", "When both have passed"],
-          ["a | b >> c", "When either passes"],
           ["!{a b} >> c", "As soon as one of them fails"],
-          ["{!a !b} >> c", "When both have failed"],
-          ["{a b c} > 1 >> d", "When more than one has passed. Also >="],
-          ["!{a b c} > 1 >> d", "When more than one has failed"],
-          ["a >> {b c}", "Start both"],
-          ["a >> c\nb >> c", "Each line works alone, so the first to pass starts c"],
-          ["How a job ended"],
-          ["a[0]   a[2]", "Its exit code. 0 is a pass, anything else a fail"],
-          ["a[2] | a[3] >> b", "Either code"],
+          ["{a[] b[]} >> c", "When both are over, either way"],
           [
-            "a[risk < 4]   !a[why == slow]",
-            "A field of its JSON, if it printed any, when it passed or failed. Also == != <= > >= & | !",
+            "{a b c} > 1 >> d",
+            "When more than one has passed. Also >=, and !{a b c} > 1 for fails",
           ],
+          ["a >> {b c}", "Start both"],
+          [
+            "a >> c\nb >> c",
+            "Each line works alone, so the first to pass starts c. It doesn't run twice",
+          ],
+          ["The whole graph"],
+          ["[] >> a", "Once everything else is over"],
+          ["! >> a   [3] >> a   >> a", "The same, but only if it failed, ended with 3, or passed"],
+          ["!a >> b >> 3", "If this line gets that far, the graph ends with 3 instead of a's code"],
+          ["!a >> b >> 0", "The failure is dealt with"],
+          ["Names"],
+          ["work = a >> b", "A job made of jobs. Outside it, use only its name"],
+          ["work { tries = 3 }", "If anything in it fails, start again from the top"],
           ["Settings"],
           ['a { run = "make a" }', "The command. This page only pretends"],
-          ["tries = 3", "Three runs in all. 1 unless you set it"],
+          ["tries = 3", "Three goes in all. 1 unless you set it"],
           [
             'backoff = "5m"\nbackoff = linear "1m"\nbackoff = exponential "1m"',
             'Wait before each new try. The first is always 5m, linear goes 1m, 2m, 3m and exponential 1m, 2m, 4m. Use ms, s, m, h or d. A second time caps it: exponential "1m" "30m"',
@@ -637,19 +649,12 @@ test >> deploy
             'cron = "0 6 * * *"\nwatch = "inbox/*.csv"',
             "With grpl serve: a run at each time, or for each new file",
           ],
-          ["How it runs"],
-          [
-            "!test >> patch >> test",
-            "A job runs again only when a loop leads back to it. Any other line into a job that has run does nothing.",
-          ],
-          [
-            "exhausted",
-            "A loop came back but the tries were used up. The job fails, and so does the run. !a lines still start",
-          ],
-          ["never ran", "No line started it. That isn't a failure"],
-          ["run failed", "A job ran out of tries, or failed with no line reacting to it"],
+          ["How a graph ends"],
+          ["0", "Nothing failed, or a line that ends with 0 dealt with it"],
+          ["Another number", "A line that ends with it was reached"],
+          ["A job's code", "Its failure wasn't dealt with. The first one counts"],
           ["Questions"],
-          ["test   !test   {a b}", "Any left side, answered yes or no at this moment"],
+          ["a   !a   a[3]   !   []", "Any left side, answered yes or no at this moment"],
           ["a.   .a   a:   :a", "Next, previous, everything after, everything before"],
         ];
         $("ref").innerHTML =
@@ -751,7 +756,7 @@ test >> deploy
           $("hint").hidden = true;
           $("mock").firstChild.textContent = `How ${n} ends`;
           $("reply").value = answers[n] || "";
-          $("picks").innerHTML = [...new Set(["0", "1", ...Graph.choices(g, n)])]
+          $("picks").innerHTML = [...new Set(["0", "1", ...Graph.choices(g, n).map(String)])]
             .map((w) => `<button type="button">${esc(w)}</button>`)
             .join("");
           help();
@@ -760,7 +765,7 @@ test >> deploy
           $("mockhelp").className = bad ? "bad" : "";
           $("mockhelp").textContent =
             bad ||
-            `An exit code: 0 passes, anything else fails. Commas give one per try${g.jobs.get(picked).tries > 1 ? ` (${picked} gets ${g.jobs.get(picked).tries})` : ""}. JSON can follow: 1 {"why": "slow"}`;
+            `An exit code: 0 passes, anything else fails. Commas give one per run, and the last one repeats`;
         }
         function reply(text) {
           try {
@@ -821,10 +826,13 @@ test >> deploy
             return null;
           }
           try {
-            const v = Graph.query(g, s, f.ends);
+            const v = Graph.query(g, s, f.codes);
             const said = (n) => {
-              const e = f.ends[n];
-              return `${n} ${f.state[n] === "waiting" ? "hasn't run" : f.state[n] === "running" ? "is running" : f.state[n] === "backoff" ? `is waiting ${f.wait[n]}` : f.state[n] + "ed"}${e?.code ? ` with exit ${e.code}` : ""}${e?.json ? " " + JSON.stringify(e.json) : ""}`;
+              if (!n)
+                return f.codes[""] === undefined
+                  ? "the graph isn't over"
+                  : `the graph ended with ${f.codes[""]}`;
+              return `${n} ${f.state[n] === "waiting" ? "hasn't run" : f.state[n] === "running" ? "is running" : f.state[n] === "backoff" ? `is waiting ${f.wait[n]}` : f.state[n] + "ed"}${f.codes[n] ? ` with exit ${f.codes[n]}` : ""}`;
             };
             a.textContent =
               "yes" in v
@@ -832,7 +840,7 @@ test >> deploy
                 : v.jobs.length
                   ? `${v.jobs.length} ${v.jobs.length === 1 ? "job" : "jobs"}: ${v.jobs.join(", ")}`
                   : "None";
-            return v.jobs;
+            return v.jobs.includes("") ? null : v.jobs;
           } catch (e) {
             a.className = "bad";
             a.textContent = e.message;
@@ -932,10 +940,10 @@ test >> deploy
           at = 0;
           draw(auto).then(out);
         }
-        const keep = () => ({ src: $("src").value, ask: $("ask").value, answers, v: 4 });
+        const keep = () => ({ src: $("src").value, ask: $("ask").value, answers, v: 5 });
         const store = () => {
           try {
-            localStorage.graphlang4 = JSON.stringify(keep());
+            localStorage.graphlang5 = JSON.stringify(keep());
           } catch {}
           window.claude?.hot?.snapshot?.(keep);
         };
@@ -1047,29 +1055,23 @@ test >> deploy
         // Examples as they were before, so a saved one opens in its new form.
         const hash = (t) => [...t].reduce((x, c) => (x * 31 + c.charCodeAt()) % 4294967296, 0),
           OLD = new Set([
-            3954061395, 1106632187, 1170087528, 2432522615, 1894863535, 272043788, 3915764416,
-            2807656984, 1537711764, 2475401288, 3725310029, 2738961275, 2744804017, 124292599,
-            3722889055, 2024299286, 1138095443,
+            180978535, 2093031625, 1318650419, 4086968576, 1225251494, 664550518, 4038642170,
+            1563959257, 3759132409, 1138095443, 3954061395, 1106632187, 1170087528, 2432522615,
+            1894863535, 272043788, 3915764416, 2807656984, 1537711764, 2475401288, 3725310029,
+            2738961275, 2744804017, 124292599, 3722889055, 2024299286, 1138095443,
           ]);
         function start(saved) {
-          if (saved?.v !== 4)
+          if (saved?.v !== 5)
             try {
-              saved = JSON.parse(localStorage.graphlang4);
+              saved = JSON.parse(localStorage.graphlang5 || localStorage.graphlang4);
             } catch {}
-          if (saved?.v !== 4 || OLD.has(hash(saved.src))) saved = null; // older programs used another syntax
-          if (saved)
+          // Before version 5 the language was different. Keep a program only if it still reads.
+          if (saved?.v !== 5)
             try {
-              Graph.load(saved.src);
+              if (saved.v !== 4 || OLD.has(hash(saved.src))) saved = null;
+              else Graph.load(saved.src);
             } catch {
-              // ( & ) was once a way to group jobs
-              const src = saved.src.replace(
-                /\(([^()[\]\n]*)\)/g,
-                (m, x) => `{${x.replace(/\s*&\s*/g, " ")}}`,
-              );
-              try {
-                Graph.load(src);
-                saved = { ...saved, src };
-              } catch {}
+              saved = null;
             }
           const first = Object.keys(EX)[0],
             known = Object.keys(EX).find((k) => EX[k][0] === saved?.src);

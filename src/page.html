@@ -210,7 +210,10 @@
                       },
                       el("span", { textContent: r.n }),
                       el("span", { textContent: r.for }),
-                      el("span", { className: r.done, textContent: r.done }),
+                      el("span", {
+                        className: r.done,
+                        textContent: r.done === "fail" ? "exit " + r.code : r.done,
+                      }),
                     );
                     b.dataset.k = g.name + r.n;
                     b.setAttribute("aria-current", at && at[0] === g.name && at[1] === r.n);

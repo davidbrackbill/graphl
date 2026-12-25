@@ -55,37 +55,37 @@ const until = async (f: () => boolean, ms = 8000) => {
   }
 };
 
-const ENDS: Record<string, [number, string, string, string]> = {
-  // how often patch ran, how merge and tell_me ended, and the run
-  healthy: [0, "", "", "pass"],
-  fixed: [1, "pass", "", "pass"],
-  tests_fail_once: [2, "pass", "", "pass"],
-  rejected_once: [2, "pass", "", "pass"],
-  long_road: [3, "pass", "", "pass"],
-  always_rejected: [3, "", "pass", "fail"],
-  tests_never_pass: [3, "", "pass", "fail"],
-  risky: [3, "", "pass", "fail"],
-  reviewer_crashes: [3, "", "pass", "fail"],
-  merge_conflict: [1, "fail", "pass", "pass"],
-  patch_hangs: [1, "", "pass", "pass"],
+// How often patch ran, how merge and tell_me ended, and the graph's own code.
+const ENDS: Record<string, [number, string, string, number]> = {
+  healthy: [0, "", "", 0],
+  fixed: [1, "pass", "", 0],
+  tests_fail_once: [2, "pass", "", 0],
+  rejected_once: [2, "pass", "", 0],
+  long_road: [3, "pass", "", 0],
+  always_rejected: [3, "", "pass", 1],
+  tests_never_pass: [3, "", "pass", 1],
+  risky: [3, "", "pass", 1],
+  reviewer_crashes: [3, "", "pass", 1],
+  merge_conflict: [1, "fail", "pass", 1],
+  gh_down: [0, "", "pass", 2],
+  patch_hangs: [3, "", "pass", 1],
 };
-const tries = (r: any, n: string) =>
-    r.progress.attempts.filter((a: any) => a.job === n && !a.spent),
-  ended = (r: any, n: string) => tries(r, n).at(-1)?.state ?? "";
-for (const [name, [patch, merge, tell, done]] of Object.entries(ENDS))
+const tries = (r: any, n: string) => r.progress.attempts.filter((a: any) => a.job === n);
+const ended = (r: any, n: string) => tries(r, n).at(-1)?.state ?? "";
+for (const [name, [patch, merge, tell, code]] of Object.entries(ENDS))
   test(`ci: ${name}`, async () => {
-    const { code } = await go(["run", "ci.graph", "--for", name, "--quiet"], { SCENARIO: name }),
-      r = last("ci");
+    const out = await go(["run", "ci.graph", "--for", name, "--quiet"], { SCENARIO: name });
+    const r = last("ci");
     expect([
       tries(r, "patch").length,
       ended(r, "merge"),
       ended(r, "tell_me"),
-      r.done,
-      code,
-    ]).toEqual([patch, merge, tell, done, done === "pass" ? 0 : 1]);
+      r.code,
+      out.code,
+    ]).toEqual([patch, merge, tell, code, code]);
     for (const f of ["run.svg", "replay.svg", "run.mmd", "replay.mmd"])
       expect(existsSync(join(r.dir, f))).toBe(true);
-  }, 20000);
+  }, 30000);
 
 test("questions about runs, and their charts", async () => {
   const ask = async (q: string, f: string) => {
@@ -96,55 +96,48 @@ test("questions about runs, and their charts", async () => {
     0,
     expect.stringMatching(/^yes\n patch fail, exit 124, [\d.]+s: stopped after 5s$/),
   ]);
-  expect(await ask("patch", "patch_hangs")).toEqual([1, expect.stringContaining("no")]);
-  expect((await ask("review[verdict == approve]", "fixed"))[0]).toBe(0);
+  expect(await ask("merge", "patch_hangs")).toEqual([1, "no\n merge never ran"]);
+  expect(await ask("[2]", "gh_down")).toEqual([
+    0,
+    expect.stringContaining("the graph: Ended with 2: check_ci failed"),
+  ]);
   expect((await go(["ask", "ci.graph", "nope"])).err).toContain("There's no job called nope");
   const chart = (await go(["chart", "ci.graph", "--for", "tests_fail_once"])).out;
   expect(chart).toMatch(/test\["test<br\/>1\. fail, exit 1, \d+ms<br\/>FAILED test#95;totals/);
   expect(chart).toMatch(/<br\/>2\. pass, \d+ms<br\/>12 passed/);
+  expect(chart).toContain('subgraph fix["fix, try 2, pass');
   expect((await go(["chart", "ci.graph", "--for", "tests_fail_once", "--replay"])).out).toContain(
     "runEdges:",
   );
 }, 20000);
 
 test("part of a run can be run again", async () => {
-  await go(["again", "ci.graph", "!merge", "--for", "merge_conflict"], { SCENARIO: "fixed" });
-  const r = JSON.parse(
-    readFileSync(
-      join(
-        dir,
-        "runs/ci",
-        readdirSync(join(dir, "runs/ci"))
-          .sort()
-          .find((d) =>
-            readFileSync(join(dir, "runs/ci", d, "state.json"), "utf8").includes(
-              '"for": "merge_conflict"',
-            ),
-          )!,
-        "state.json",
-      ),
-      "utf8",
-    ),
-  );
-  expect([tries(r, "merge").map((a: any) => a.state), tries(r, "patch").length, r.done]).toEqual([
-    ["fail", "pass"],
-    1,
-    "pass",
-  ]);
+  const again = await go(["again", "ci.graph", "merge", "--for", "merge_conflict"], {
+    SCENARIO: "fixed",
+  });
+  expect(again.code).toBe(0);
+  expect(again.out).toContain("Ended with 0");
+  expect(again.out).not.toContain("patch running");
+  const all = await go(["again", "ci.graph", "!", "--for", "gh_down"], { SCENARIO: "fixed" });
+  expect(all.out).toContain("merge pass");
+  expect(all.code).toBe(0);
   expect((await go(["again", "ci.graph", "!merge", "--for", "fixed"])).err).toContain(
     "nothing to run again",
   );
 }, 20000);
 
 test("a killed runner leaves nothing behind after a resume", async () => {
-  put("k.graph", 'a >> b\na { run = "echo start >> k.txt; sleep 2; echo end >> k.txt" }');
+  put(
+    "k.graph",
+    'w = a >> b\nw >> c\na { run = "echo start >> k.txt; sleep 2; echo end >> k.txt" }',
+  );
   const p = spawn(["run", "k.graph", "--quiet"]);
   await until(() => read("k.txt").includes("start"));
   p.kill("SIGKILL");
   await p.exited;
   expect((await go(["resume", "k.graph"])).out).toContain("Stopped a, left over");
   expect(read("k.txt").trim().split("\n")).toEqual(["start", "start", "end"]);
-  expect(ended(last("k"), "b")).toBe("pass");
+  expect(ended(last("k"), "c")).toBe("pass");
   expect((await go(["resume", "k.graph"])).err).toContain("already finished");
 }, 20000);
 
@@ -166,41 +159,43 @@ test("jobs run side by side, and one that ends early moves on alone", async () =
     'a >> x\n{a b} >> y\na { run = "sleep 0.2" }\nb { run = "sleep 1" }\nx { run = "sleep 0.1" }',
   );
   await go(["run", "p.graph"]);
-  const r = last("p"),
-    t = (n: string) => tries(r, n)[0];
+  const r = last("p");
+  const t = (n: string) => tries(r, n)[0];
   expect(t("x").ended).toBeLessThan(t("b").ended);
   expect(t("y").began).toBeGreaterThanOrEqual(t("b").ended);
   expect(r.ended - r.started).toBeLessThan(1900);
 }, 20000);
 
-test("backoff really waits", async () => {
-  put(
-    "b.graph",
-    '!a >> a\na {\n  run = "exit 7"\n  tries = 4\n  backoff = exponential "0.2s" "0.5s"\n}',
-  );
-  const r = await go(["run", "b.graph"]),
-    as = tries(last("b"), "a"),
-    gaps = as.slice(1).map((a: any, i: number) => a.began - as[i].ended);
+test("backoff really waits, for a job and for a chain", async () => {
+  put("b.graph", 'a {\n  run = "exit 7"\n  tries = 4\n  backoff = exponential "0.2s" "0.5s"\n}');
+  const r = await go(["run", "b.graph"]);
+  const as = tries(last("b"), "a");
+  const gaps = as.slice(1).map((a: any, i: number) => a.began - as[i].ended);
   expect([...r.out.matchAll(/waits (\S+)/g)].map((m) => m[1])).toEqual(["0.2s", "0.4s", "0.5s"]);
   [200, 400, 500].forEach((ms, i) => {
     expect(gaps[i]).toBeGreaterThanOrEqual(ms - 5);
     expect(gaps[i]).toBeLessThan(ms + 400);
   });
-  expect(r.code).toBe(1);
-  expect(r.out).toContain("a ran out of tries");
+  expect(r.code).toBe(7);
+  put(
+    "c.graph",
+    'w = a >> b\nw { tries = 2 backoff = "0.3s" }\nb { run = "exit $((2 - CHAIN_TRY))" }',
+  );
+  expect((await go(["run", "c.graph"])).code).toBe(0);
+  const [first, second] = [tries(last("c"), "b")[0], tries(last("c"), "a")[1]];
+  expect(second.began - first.ended).toBeGreaterThanOrEqual(295);
 }, 20000);
 
 test("what a job gets, says and leaves", async () => {
   put(
     "w.graph",
-    `!a >> a\na {\n  run = "echo try $TRY of $TRIES for $RUN_FOR in $JOB; echo oops >&2; echo '{\\"n\\": 3}'; exit $((2 - TRY))"\n  tries = 2\n}\na[n < 4] >> b\nk { run = "kill -9 $$" }\nk[137] >> c`,
+    `a {\n  run = "echo try $TRY of $TRIES for $RUN_FOR in $JOB; echo oops >&2; exit $((2 - TRY))"\n  tries = 2\n}\nk { run = "kill -9 $$" }\nk[137] >> c >> 0`,
   );
-  await go(["run", "w.graph", "--for", "me"]);
+  expect((await go(["run", "w.graph", "--for", "me"])).code).toBe(0);
   const r = last("w");
   expect(readFileSync(join(r.dir, "a.1.log"), "utf8")).toContain("try 1 of 2 for me in a");
   expect(readFileSync(join(r.dir, "a.log"), "utf8")).toContain("try 2 of 2");
-  expect(JSON.parse(readFileSync(join(r.dir, "a.json"), "utf8"))).toEqual({ n: 3 });
-  expect([ended(r, "b"), ended(r, "c"), r.done]).toEqual(["pass", "pass", "pass"]);
+  expect(ended(r, "c")).toBe("pass");
 }, 20000);
 
 test("a failure is summed up by its first error, a pass by its last line", async () => {
@@ -212,6 +207,33 @@ test("a failure is summed up by its first error, a pass by its last line", async
   const r = last("e");
   expect([tries(r, "a")[0].said, tries(r, "b")[0].said]).toEqual(["error: no such column", "done"]);
 }, 20000);
+
+test("a graph can be a job in another graph", async () => {
+  const grpl = bin.join(" ");
+  put(
+    "child.graph",
+    '!deploy >> rollback >> 3\ndeploy { run = "sleep 3; echo late >> late.txt; exit 1" }',
+  );
+  put(
+    "parent.graph",
+    `release { run = "${grpl} run child.graph --quiet --set deploy=1" }\nrelease[3] >> ticket >> 0`,
+  );
+  expect((await go(["run", "parent.graph"])).code).toBe(0);
+  expect(ended(last("parent"), "ticket")).toBe("pass");
+  // Out of time, it's asked to stop, so its own jobs stop too.
+  put(
+    "late.graph",
+    `release {\n  run = "${grpl} run child.graph --quiet"\n  timeout = "1500ms"\n}`,
+  );
+  expect((await go(["run", "late.graph"])).code).toBe(124);
+  await Bun.sleep(2500);
+  expect(read("late.txt")).toBe("");
+  put(
+    "deaf.graph",
+    `a {\n  run = "trap '' TERM; sleep 60 & while true; do wait; done"\n  timeout = "200ms"\n}`,
+  );
+  expect((await go(["run", "deaf.graph"])).code).toBe(124); // and made to, if it won't
+}, 30000);
 
 test("--set ends jobs without running them", async () => {
   const r = await go([
@@ -231,11 +253,13 @@ test("--set ends jobs without running them", async () => {
   expect(r.code).toBe(0);
   expect(tries(last("ci"), "test").length).toBe(2);
   expect((await go(["run", "ci.graph", "--set", "test=approve"])).err).toContain("not approve");
+  expect((await go(["run", "ci.graph", "--set", "fix=1"])).err).toContain("named chain");
 }, 20000);
 
-test("bad input is explained", async () => {
+test("bad input is explained, and ends with 2", async () => {
   put("bad.graph", 'a >> b\na { backoff = often "1s" }');
-  expect((await go(["run", "bad.graph"])).err).toContain("Line 2: backoff can be");
+  const bad = await go(["run", "bad.graph"]);
+  expect([bad.code, bad.err]).toEqual([2, expect.stringContaining("Line 2: backoff can be")]);
   expect((await go(["dance", "ci.graph"])).err).toContain('no command "dance"');
   expect((await go(["run", "gone.graph"])).err).toContain("gone.graph");
 }, 20000);

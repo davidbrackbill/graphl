@@ -23,6 +23,8 @@ export interface Run {
   started: number;
   ended?: number;
   done: Ending;
+  /** The exit code it ended with. */
+  code?: number;
   progress: Progress;
   pids: Record<string, Process>;
   runner?: Process;
@@ -53,7 +55,7 @@ export function write(path: string, what: string) {
 }
 export const save = (r: Run) => write(join(r.dir, "state.json"), JSON.stringify(r, null, 1));
 
-/** Every run there has been, including ones written before runs had progress, which can't be shown. */
+/** Every run there has been, including ones written by older versions, which can't be shown. */
 export function every(file: string): Run[] {
   const home = folder(file);
   if (!existsSync(home)) return [];
@@ -67,7 +69,7 @@ export function every(file: string): Run[] {
     })
     .sort((a, b) => a.n - b.n);
 }
-export const past = (file: string) => every(file).filter((r) => r.progress);
+export const past = (file: string) => every(file).filter((r) => r.progress?.reached);
 export function create(file: string, what = day(new Date())): Run {
   const dir = join(
     folder(file),

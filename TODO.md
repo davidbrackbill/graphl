@@ -6,9 +6,13 @@
 - [ ] At most N running at once
 - [ ] Questions about other runs, such as `x@last`
 
+- [ ] A named chain inside another, or over several lines
+- [ ] `timeout` on a named chain
+- [ ] Giving up early on some exit codes, instead of using every try
+
 ## To decide
 
-- [ ] `!a >> fallback` starts on a's first failure, even if a has tries left. Should there be a way to say "once a gives up"?
+- [ ] A job that ends with 2 looks the same from outside as a graph that never started
 
 ## Make it real
 

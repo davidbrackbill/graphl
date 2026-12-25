@@ -1,228 +1,220 @@
 // Decides what happens next. Runs nothing itself: the runner and the playground both tell it what ended,
 // and it says what to start.
 //
-// When a line starts a job:
-// - it hasn't run: it runs
-// - the line came round a loop from the job's own last run: it runs again, and the rest of the loop is cleared.
-//   Anything in the loop that is still running gets to finish first
-// - otherwise nothing happens. Two lines into one job don't run it twice
-// - it has a backoff: it waits before each new try
-// - its tries are used up: it fails, logged as exhausted, and stays that way
-import { together } from "./load.ts";
+// - A job starts once, when a line into it holds, or straight away if no line leads to it.
+// - A job that fails is tried again by itself, up to its tries. Only the last failure is seen by anyone else.
+// - A named chain is a job made of jobs. It's over when nothing in it is left to do, and trying it again
+//   starts it from the top.
+// - Lines about the whole graph hold once everything else is over.
+//
+// A graph, or a chain, ends with the first of these: a number other than 0 that a line reached, the code of the
+// first failure that no number covers, or 0. A number covers the failures that led to it.
 import { pause } from "./time.ts";
-import type { Attempt, Ends, Frame, Graph, Progress, State } from "./types.ts";
-import { holds } from "./when.ts";
+import type { Attempt, Frame, Graph, Progress, State } from "./types.ts";
+import { type Codes, holds } from "./when.ts";
 
-export const fresh = (): Progress => ({
-  attempts: [],
-  now: {},
-  last: {},
-  tries: {},
-  later: [],
-  frames: [],
-});
+export const fresh = (): Progress => ({ attempts: [], now: {}, reached: [], frames: [] });
 const over = (a?: Attempt) => a?.state === "pass" || a?.state === "fail";
 export const current = (p: Progress, n: string): Attempt | undefined => p.attempts[p.now[n]];
+
+/** What's running or waiting to be tried again, not counting a chain whose jobs are running. */
 export const active = (g: Graph, p: Progress) =>
   g.tasks.flatMap((n) => {
     const a = current(p, n);
-    return a && !over(a) ? [a] : [];
+    return a && !over(a) && !(g.jobs.get(n)!.holds && a.state === "running") ? [a] : [];
   });
 export const states = (g: Graph, p: Progress) =>
   Object.fromEntries(g.tasks.map((n) => [n, current(p, n)?.state ?? "waiting"])) as Record<
     string,
     State
   >;
-export const ends = (g: Graph, p: Progress): Ends =>
-  Object.fromEntries(g.tasks.map((n) => [n, current(p, n)]));
+export const codes = (g: Graph, p: Progress): Codes => ({
+  ...Object.fromEntries(
+    g.tasks.flatMap((n) => (over(current(p, n)) ? [[n, current(p, n)!.code]] : [])),
+  ),
+  "": p.over?.code,
+});
+/** Whether there's nothing left to do. */
+export const finished = (g: Graph, p: Progress) => !!p.over && !active(g, p).length;
 
 /** 40ms, 2.4s, 12s, 3m 5s */
-export const took = (a: Attempt) => {
-  const s = ((a.ended ?? 0) - (a.began ?? 0)) / 1000;
-  return a.began === undefined || a.ended === undefined
-    ? ""
-    : s < 1
-      ? Math.round(s * 1000) + "ms"
-      : s < 10
-        ? +s.toFixed(1) + "s"
-        : s < 60
-          ? Math.round(s) + "s"
-          : s < 3600
-            ? `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`
-            : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-};
-
-function begin(p: Progress, job: string, causes: Attempt[]): Attempt {
-  const a: Attempt = {
-    id: p.attempts.length,
-    job,
-    try: 0,
-    state: "running",
-    from: [...new Set(causes.flatMap((c) => [c.id, ...c.from]))],
-  };
-  p.attempts.push(a);
-  p.now[job] = p.last[job] = a.id;
-  return a;
+export function took(a: Attempt): string {
+  if (a.began === undefined || a.ended === undefined) return "";
+  const s = (a.ended - a.began) / 1000;
+  if (s < 1) return Math.round(s * 1000) + "ms";
+  if (s < 60) return (s < 10 ? +s.toFixed(1) : Math.round(s)) + "s";
+  if (s < 3600) return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
-const tell = (f: Frame, a: Attempt, text = "") => {
-  f.set[a.job] = { state: a.state, ...(text ? { text } : {}) };
-};
 
-/** Starts jobs by hand: a graph's first ones, or part of a run again. */
-export function start(g: Graph, p: Progress, jobs = g.first): Attempt[] {
-  const f: Frame = { log: [], set: {}, fired: [] };
-  const out = jobs.map((n) => {
-    const a = begin(p, n, []);
-    a.try = p.tries[n] = 1;
-    tell(f, a);
-    f.log.push(`${n} running`);
-    return a;
-  });
-  p.frames.push(f);
-  return out;
+/** The code a set of attempts comes to, and the failures that no number covers. */
+function result(attempts: Attempt[], reached: Progress["reached"]) {
+  const covered = new Set(reached.flatMap((r) => r.from));
+  const lost = attempts
+    .filter((a) => a.state === "fail" && !covered.has(a.id))
+    .sort((a, b) => a.order! - b.order!);
+  return { code: reached.find((r) => r.end)?.end ?? lost[0]?.code ?? 0, lost };
 }
 
 /**
- * Moves a run on. `ended` are attempts that just passed or failed, `rested` are ones whose backoff is over.
+ * Moves a run on. `ended` are attempts that just passed or failed, `rested` are ones whose wait is over.
  * Returns the attempts to start now: "running" ones at once, "backoff" ones after their wait.
+ * With neither, it starts whatever can start, which is how a run begins.
  */
 export function advance(
   g: Graph,
   p: Progress,
-  ended: Attempt[],
+  ended: Attempt[] = [],
   rested: Attempt[] = [],
 ): Attempt[] {
-  const f: Frame = { log: [], set: {}, fired: [] },
-    out: Attempt[] = [];
-  const at = (id: number) => p.attempts[id],
-    live = (a: Attempt) => p.now[a.job] === a.id;
-  const limit = (n: string) => g.jobs.get(n)!.tries;
-  for (const a of ended) {
-    const how = [a.code ? `exit ${a.code}` : "", took(a)].filter(Boolean).join(", ");
-    tell(f, a, how);
+  const f: Frame = { log: [], set: {}, fired: [] };
+  const out: Attempt[] = [];
+  const job = (n: string) => g.jobs.get(n)!;
+  const tell = (a: Attempt, text = "") =>
+    (f.set[a.job] = { state: a.state, ...(text && { text }) });
+  const inside = (n: string) =>
+    job(n)
+      .holds?.map((m) => current(p, m))
+      .filter((a) => a) as Attempt[];
+
+  function begin(n: string, from: number[], k = 1) {
+    const { tries, backoff, holds } = job(n);
+    const wait = pause(backoff, k);
+    const count = p.attempts.filter((a) => a.job === n).length + 1;
+    const a: Attempt = {
+      id: p.attempts.length,
+      job: n,
+      try: k,
+      n: count,
+      state: wait ? "backoff" : "running",
+      from,
+    };
+    if (wait) a.wait = wait;
+    p.attempts.push(a);
+    p.now[n] = a.id;
+    out.push(a);
+    tell(a, wait || (k > 1 ? `try ${k}` : ""));
     f.log.push(
-      `${a.job} ${a.state}${how && ": " + how}${a.json === undefined ? "" : ": " + JSON.stringify(a.json)}`,
+      wait
+        ? `${n} waits ${wait} before try ${k} of ${tries}`
+        : `${n} running${k > 1 ? `, try ${k} of ${tries}` : ""}`,
     );
-  }
-  // A job that runs out of tries ends right here, which can set off more lines.
-  for (let fresh = ended; fresh.length || p.later.length;) {
-    const starts = new Map<string, Set<Attempt>>(
-        p.later.map((l) => [l.to, new Set(l.causes.map(at))]),
-      ),
-      waiting = new Set(starts.keys()),
-      before = f.log.length;
-    p.later = [];
-    const e = ends(g, p);
-    for (const l of g.lines) {
-      const why = holds(l.when, e)?.map((n) => current(p, n)!);
-      if (!why || !why.some((a) => fresh.includes(a))) continue;
-      for (const c of why) if (c.job !== l.to || !c.spent) c.seen = true; // some line reacts to it
-      const s = starts.get(l.to) || new Set();
-      why.forEach((c) => s.add(c));
-      starts.set(l.to, s);
+    if (holds) {
+      for (const m of holds) delete p.now[m];
+      p.reached = p.reached.filter((r) => r.scope !== n);
     }
-    fresh = [];
-    const asked = [...starts]
-      .map(([to, s]) => ({ to, causes: [...s], old: current(p, to) }))
-      .map((x) => ({
-        ...x,
-        loop: !!x.old && x.causes.some((c) => c === x.old || c.from.includes(x.old!.id)),
-      }));
-    const rest = (to: string, old: Attempt) =>
-      g.tasks
-        .filter((n) => n !== to && together(g, n, to) && current(p, n)?.from.includes(old.id))
-        .map((n) => current(p, n)!);
-    // Loops first: they clear results that other lines would otherwise build on.
-    for (const { to, causes, old, loop } of asked.sort((a, b) => +b.loop - +a.loop)) {
-      if (p.attempts[p.last[to]]?.spent) continue;
-      const spent = (p.tries[to] || 0) >= limit(to);
-      if (loop) {
-        if (!live(old!) || !over(old)) continue; // another loop got there first
-        const others = rest(to, old!),
-          busy = others.filter((a) => a.state === "running" && !rested.includes(a));
-        if (busy.length) {
-          if (!waiting.has(to))
-            f.log.push(`${to} waits for ${busy.map((a) => a.job).join(", ")} to finish`);
-          p.later.push({ to, causes: causes.map((c) => c.id) });
-          continue;
-        }
-        if (!spent)
-          for (const a of others) {
-            if (a.state === "backoff") {
-              p.tries[a.job]--;
-              f.log.push(`${a.job} cancelled: going round again`);
-            }
-            delete p.now[a.job];
-            if (!ended.includes(a)) f.set[a.job] = { state: "waiting" }; // one that just ended still shows how
-          }
-      } else if (old) continue;
-      else if (
-        causes.some(
-          (c) =>
-            together(g, c.job, to) &&
-            (!live(c) ||
-              p.later.some((l) => together(g, l.to, c.job) && c.from.includes(p.now[l.to]))),
-        )
+  }
+  function end(a: Attempt) {
+    a.order = p.attempts.filter((x) => x.order !== undefined).length;
+    const how = [a.code ? `exit ${a.code}` : "", took(a)].filter(Boolean).join(", ");
+    tell(a, how);
+    f.log.push(`${a.job} ${a.state}${how && ": " + how}`);
+    if (a.state === "fail" && a.try < job(a.job).tries) begin(a.job, a.from, a.try + 1);
+  }
+
+  ended.forEach(end);
+  for (const a of rested) {
+    a.state = "running";
+    tell(a, `try ${a.try}`);
+    f.log.push(`${a.job} running, try ${a.try} of ${job(a.job).tries}`);
+    out.push(a);
+  }
+  for (let more = true; more;) {
+    more = false;
+    const open = (scope: string) => !scope || current(p, scope)?.state === "running";
+    // What nothing leads to starts by itself.
+    for (const n of g.tasks)
+      if (open(job(n).scope) && p.now[n] === undefined && !g.lines.some((l) => l.to === n)) {
+        begin(n, []);
+        more = true;
+      }
+    const now = codes(g, p);
+    g.lines.forEach((l, line) => {
+      if (
+        !open(l.scope) ||
+        (l.to ? p.now[l.to] !== undefined : p.reached.some((r) => r.line === line))
       )
-        continue; // this round is over
-      for (const c of causes) f.fired.push([c.job, to]);
-      const a = begin(p, to, causes);
-      if (spent) {
-        a.state = "fail";
-        a.spent = true;
-        a.try = p.tries[to];
-        fresh.push(a);
-        tell(f, a, "exhausted");
-        f.log.push(`${to} fail: exhausted after ${limit(to)} ${limit(to) === 1 ? "try" : "tries"}`);
-        continue;
+        return;
+      const why = holds(l.when, now);
+      if (!why) return;
+      const led = why.flatMap((n) => (n ? [current(p, n)!] : []));
+      const from = [...new Set(led.flatMap((a) => [a.id, ...a.from]))];
+      for (const n of why) f.fired.push([n, l.to ?? String(l.end)]);
+      if (l.to) begin(l.to, from);
+      else p.reached.push({ line, end: l.end!, scope: l.scope, from });
+      more = true;
+    });
+    if (more) continue;
+    // A chain is over when nothing in it is left to do.
+    for (const n of g.tasks) {
+      const a = current(p, n);
+      if (!job(n).holds || a?.state !== "running" || !inside(n).every(over)) continue;
+      a.code = result(
+        inside(n),
+        p.reached.filter((r) => r.scope === n),
+      ).code;
+      a.state = a.code ? "fail" : "pass";
+      const mine = p.attempts.filter((x) => x.id > a.id && job(x.job).scope === n && x.ended);
+      if (mine.length) {
+        a.began = Math.min(...mine.map((x) => x.began!));
+        a.ended = Math.max(...mine.map((x) => x.ended!));
       }
-      a.try = p.tries[to] = (p.tries[to] || 0) + 1;
-      a.wait = pause(g.jobs.get(to)!.backoff, a.try) || undefined;
-      if (a.wait) {
-        a.state = "backoff";
-        tell(f, a, a.wait);
-        f.log.push(`${to} waits ${a.wait} before try ${a.try} of ${limit(to)}`);
-      } else {
-        tell(f, a, a.try > 1 ? `try ${a.try}` : "");
-        f.log.push(`${to} running${a.try > 1 ? `, try ${a.try} of ${limit(to)}` : ""}`);
-      }
-      out.push(a);
+      end(a);
+      more = true;
     }
-    if (!fresh.length && (before === f.log.length || p.later.length)) break; // what's left waits for a job to end
+    if (!more && !p.over && !active(g, p).length) {
+      p.over = { code: main(g, p).code, attempts: p.attempts.length, reached: p.reached.length };
+      more = true;
+    }
   }
-  for (const a of rested)
-    if (live(a) && a.state === "backoff") {
-      a.state = "running";
-      tell(f, a, `try ${a.try}`);
-      f.log.push(`${a.job} running, try ${a.try} of ${limit(a.job)}`);
-      out.push(a);
-    }
   p.frames.push(f);
-  return out.filter(live);
+  // Chains start their own jobs, so there's nothing to do for them but wait.
+  return out.filter(
+    (a) => p.now[a.job] === a.id && !over(a) && (a.state === "backoff" || !job(a.job).holds),
+  );
 }
 
-/** How a finished run went. It fails if a job ran out of tries, or failed with no line reacting. */
+const top = (g: Graph, p: Progress, from = 0, to = Infinity) =>
+  p.attempts.filter(
+    (a) => a.id >= from && a.id < to && p.now[a.job] === a.id && !g.jobs.get(a.job)?.scope,
+  );
+const main = (g: Graph, p: Progress) =>
+  result(
+    top(g, p, 0, p.over?.attempts),
+    p.reached.slice(0, p.over?.reached).filter((r) => !r.scope),
+  );
+
+/** How a finished run went: its code, the failures behind it, and the number that set it, if one did. */
 export function verdict(g: Graph, p: Progress) {
-  const last = g.tasks.flatMap((n) => (p.last[n] === undefined ? [] : [p.attempts[p.last[n]]])),
-    names = (as: Attempt[]) => as.map((a) => a.job);
-  const spent = names(last.filter((a) => a.spent)),
-    lost = names(last.filter((a) => a.state === "fail" && !a.spent && !a.seen)),
-    never = g.tasks.filter((n) => p.last[n] === undefined);
-  return {
-    done: spent.length || lost.length ? ("fail" as const) : ("pass" as const),
-    spent,
-    lost,
-    never,
-  };
+  const first = main(g, p);
+  const late = p.reached.slice(p.over?.reached ?? 0).filter((r) => !r.scope);
+  const second = result(top(g, p, p.over?.attempts), late);
+  const code = late.length ? second.code : first.code || second.code;
+  const lost = late.length || !first.code ? second.lost : first.lost;
+  const set = [...late, ...p.reached].find((r) => !r.scope && r.end === code && r.end);
+  const never = g.tasks.filter((n) => !p.attempts.some((a) => a.job === n));
+  return { code, lost: lost.map((a) => a.job), set: set && g.lines[set.line], never };
 }
+
 const list = (xs: string[]) =>
   xs.length < 4 ? xs.join(", ") : xs.slice(0, 3).join(", ") + ` and ${xs.length - 3} more`;
 export function summary(v: ReturnType<typeof verdict>): string {
-  const why = [
-    v.spent.length && `${list(v.spent)} ran out of tries`,
-    v.lost.length && `nothing reacts to ${list(v.lost)} failing`,
-  ]
-    .filter(Boolean)
-    .join(", and ");
-  return `Run ${v.done === "pass" ? "passed" : `failed: ${why}`}${v.never.length ? `. Never ran: ${list(v.never)}` : ""}`;
+  const why = v.set
+    ? `, set by ${v.set.when.terms.map((t) => t.job || "the graph").join(" ")} >> ${v.code}`
+    : v.lost.length
+      ? `: ${list(v.lost)} failed`
+      : "";
+  return `Ended with ${v.code}${why}${v.never.length ? `. Never ran: ${list(v.never)}` : ""}`;
+}
+
+/** Forgets some jobs and everything that followed them, so the next advance runs them again. */
+export function forget(g: Graph, p: Progress, jobs: string[]) {
+  const tops = jobs.map((n) => g.jobs.get(n)!.scope || n);
+  const late = top(g, p, p.over?.attempts ?? Infinity).map((a) => a.job);
+  const gone = new Set([...tops, ...late].flatMap((n) => [n, ...g.after.get(n)!]));
+  for (const n of [...gone]) for (const m of g.jobs.get(n)!.holds ?? []) gone.add(m);
+  const ids = new Set([...gone].map((n) => p.now[n]));
+  for (const n of gone) delete p.now[n];
+  p.reached = p.reached.slice(0, p.over?.reached).filter((r) => !r.from.some((id) => ids.has(id)));
+  delete p.over;
 }
