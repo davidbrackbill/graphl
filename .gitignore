@@ -1,0 +1,8 @@
+node_modules/
+dist/
+runs/
+__pycache__/
+*.als
+playground/graph.js
+playground/mermaid-run.js
+.env*

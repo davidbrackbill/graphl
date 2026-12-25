@@ -1,0 +1,24 @@
+// Every day: if CI is broken, patch it, test it, review it, merge it
+check_ci[status == broken] >> patch >> test >> review
+
+// Go round again, at most three times in all
+{test[fail] review[verdict == reject]} >> patch
+patch[rounds] = 3
+
+// Merge what was approved and low risk. Any other review, or any failure, needs a person
+review[verdict == approve & risk < 4] >> merge
+{review fail} >> tell_me
+
+check_ci = "python3 tasks/check_ci.py"
+patch = "python3 tasks/patch.py"
+test = "python3 tasks/test.py"
+review = "python3 tasks/review.py"
+merge = "python3 tasks/merge.py"
+tell_me = "python3 tasks/tell_me.py"
+
+patch[timeout] = "5s"
+patch[backoff] = {exponential "0.3s"}
+
+// Every morning, once the previous run is over
+check_ci[cron] = "0 6 * * *"
+{running waiting}@last == 0 >> check_ci

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Graph language</title>
+<meta name="claude:search" content="A playground for a small language that describes task graphs. Type a few lines, watch the graph run step by step, tap a task to choose what it answers, ask questions about the graph, and export it to Alloy. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow simulator.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#000,#f4f4f4);--soft:light-dark(#5c5c5c,#adadad);--line:light-dark(#d4d4d4,#444);--run:#ffe600;--bad:light-dark(#c9200f,#e5412f);--badink:light-dark(#b3150c,#ff8a7a);--code:light-dark(#000,#000)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2{line-height:1.05;margin:0;font-weight:800}h2{font-size:26px}
+code,pre,textarea,#ask{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace}
+button,select{font:600 15px Archivo,system-ui,sans-serif;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible{outline:3px solid var(--run);outline-offset:2px;box-shadow:0 0 0 2px #000}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between;padding:18px max(16px,3vw)}
+h1{font-size:32px}
+header label{display:flex;gap:10px;align-items:center;color:var(--soft)}
+main{display:grid;grid-template:"stage" "query" "edit"/minmax(0,1fr);border-top:2px solid var(--ink)}
+#stage{grid-area:stage}#query{grid-area:query}#edit{grid-area:edit}
+#chart{background:#fff;color:#000;padding:16px max(12px,2vw);overflow-x:auto;min-height:260px;display:grid;align-items:center;justify-items:center}
+#chart svg{display:block;max-width:none!important}
+#chart .node{cursor:pointer}#chart .dim{opacity:.2}
+#chart .node:focus-visible{outline:3px solid #000;outline-offset:3px;box-shadow:none}
+#chart .tag{font:600 12px Archivo,sans-serif;text-anchor:middle;fill:#b3150c;stroke:#fff;stroke-width:4px;paint-order:stroke}
+#note{margin:0;padding:12px 16px 10px;font-weight:600;text-align:center;min-height:40px}#note.bad{color:var(--badink)}
+#play{display:flex;gap:8px;align-items:center;padding:0 16px 14px;max-width:760px;margin:auto}
+#go{background:var(--run);color:#000;min-width:92px}
+#at{flex:1;accent-color:var(--ink);height:44px}
+#mock{padding:0 16px 18px;max-width:760px;margin:auto}#mock label{font-weight:600}#mock>div:first-of-type{display:flex;margin-top:6px}
+#reply{flex:1;font:16px "JetBrains Mono",monospace;min-height:46px;padding:0 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:0}#mock>div:first-of-type button{border-left:0}
+#picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}#picks button{border-width:1px;font:14px "JetBrains Mono",monospace}#mockhelp{margin:8px 0 0;color:var(--soft);font-size:14px}#mockhelp.bad{color:var(--badink)}
+.hint{margin:0;color:var(--soft);font-size:14px;text-align:center;padding:0 16px 16px}
+</style>
+<header><h1>Graph language</h1>
+<label for="pick">Example <select id="pick"></select></label></header>
+<main>
+<section id="stage" aria-label="Graph">
+<div id="chart"><p>Loading Mermaid 13…</p></div>
+<p id="note" role="status"></p>
+<div id="play"><button id="go">Play</button><button id="back" aria-label="Step back">Back</button><input id="at" type="range" min="0" value="0" aria-label="Position in the run"><button id="next" aria-label="Step forward">Step</button></div>
+<p class="hint" id="hint">Tap a task to choose what it answers. Nothing here runs for real.</p>
+<form id="mock" hidden><label for="reply"></label><div><input id="reply" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pass"><button>Set</button></div><div id="picks"></div><p id="mockhelp">pass, fail, a word, a number or JSON. Use commas for one answer per round. A failure can say why: fail {&quot;reason&quot;: &quot;slow&quot;}</p></form>
+</section>
+<style>
+#query{padding:18px max(16px,2vw);border-top:2px solid var(--ink)}
+#query label{font-weight:600;display:block;margin-bottom:6px}
+#askrow{display:flex}#ask{flex:1;font-size:16px;min-height:46px;padding:0 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:0}
+#askrow button{border-left:0}
+#answer{margin:10px 0 0;min-height:24px;overflow-wrap:anywhere}#answer.bad{color:var(--badink)}
+#tries{display:flex;gap:8px;margin-top:12px;overflow-x:auto;padding:4px}
+#tries button{flex:none;border-width:1px;font:14px "JetBrains Mono",monospace}
+</style>
+<section id="query" aria-label="Ask">
+<label for="ask">Ask about the graph</label>
+<div id="askrow"><input id="ask" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="clear">Clear</button></div>
+<p id="answer" role="status"></p>
+<div id="tries"></div>
+</section>
+<style>
+#edit{background:#000;color:#fff;display:flex;flex-direction:column;border-top:2px solid var(--ink)}
+#edit label{padding:14px 16px 0;font-weight:600}
+#src{flex:1;width:100%;min-height:270px;border:0;resize:vertical;background:#000;color:#fff;font-size:16px;line-height:1.6;padding:8px 16px 16px;white-space:pre;overflow:auto;caret-color:var(--run);border-radius:0}
+#src:focus{outline:none;box-shadow:inset 4px 0 0 var(--run)}
+#err{margin:0;padding:10px 16px;background:#c9200f;color:#fff;overflow-wrap:anywhere}#err:empty{display:none}
+@media(min-width:900px){main{grid-template:"edit stage" 1fr "edit query" auto/minmax(320px,38%) minmax(0,1fr)}#edit{border-top:0}#chart{min-height:400px}}
+</style>
+<section id="edit" aria-label="Program"><label for="src">Program</label><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea><p id="err" role="alert"></p></section>
+</main>
+<style>
+.low{border-top:2px solid var(--ink);padding:32px max(16px,3vw);display:grid;gap:32px 48px}
+@media(min-width:900px){.low{grid-template-columns:1fr 1fr}}
+.low>*{align-self:start}dl{margin:14px 0 0}dl div{display:grid;grid-template-columns:minmax(0,11fr) minmax(0,10fr);gap:14px;border-top:1px solid var(--line);padding:8px 0}
+dt{white-space:pre-wrap;font:14px/1.6 "JetBrains Mono",monospace;overflow-wrap:anywhere}dd{margin:0;font-size:15px}
+h3{margin:24px 0 0;font-size:17px}
+#log{list-style:none;margin:14px 0 0;padding:0;font:14px/1.7 "JetBrains Mono",monospace;max-height:300px;overflow-y:auto}
+#log li{border-top:1px solid var(--line);padding:5px 0;display:grid;grid-template-columns:3em 1fr}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.tabs [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#about{margin:12px 0 0;font-size:15px}
+#out{background:#000;color:#fff;padding:14px;font-size:13px;line-height:1.55;max-height:340px;overflow:auto;margin:10px 0 0}
+</style>
+<div class="low">
+<section><h2>Language</h2><dl id="ref"></dl></section>
+<div><section><h2>What happened</h2><ol id="log"></ol></section>
+<section style="margin-top:32px"><h2>Export</h2><div class="tabs"><button data-k="mermaid" aria-pressed="true">Mermaid</button><button data-k="svg">Animated SVG</button><button data-k="extension">Extension</button><button data-k="alloy">Alloy</button><button id="copy">Copy</button></div><p id="about"></p><pre id="out" tabindex="0"></pre></section></div>
+</div>
+<script src="graph.js"></script><script src="play.js"></script><script src="mermaid-run.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@13.0.0/dist/mermaid.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+const EX = {
+ "Fix a broken build": [`check_ci[status == broken] >> patch >> test >> review
+
+// Go round again, at most three times in all
+{test[fail] review[verdict == reject]} >> patch
+patch[rounds] = 3
+
+// Low-risk approvals merge. Anything else needs a person
+review[verdict == approve & risk < 4] >> merge
+{review fail} >> tell_me`, [".merge[!pass]", "{fail blocked}", "? & ?:", "review[verdict]"], { check_ci: '{"status": "broken"}', test: "fail, pass", review: '{"verdict": "reject"}, {"verdict": "approve", "risk": 2}' }],
+ "Pick a path by answer": [`ticket >> sort
+sort[bug] >> fix
+sort[question] >> reply
+sort[{spam duplicate}] >> close
+
+// Any other answer
+sort >> ask_a_person`, ["sort[bug]", "skipped", "sort.", ".close"], { sort: "bug" }],
+ "Two votes out of three": [`build >> {ann bob cy}
+{ann bob cy}[approve] > 1 >> publish
+{ann bob cy}[reject] > 1 >> rework`, [".publish[approve]", "*.publish[approve]", ".? == .publish", "skipped"], { ann: "approve", bob: "reject", cy: "approve" }],
+ "Numbers": [`build >> coverage
+
+// Low coverage opens a ticket, but doesn't stop the release
+coverage[< 80] >> ticket
+coverage[pass] >> release
+
+coverage = 72`, ["?[< 80]", "?[!< 80]", "release", ":release"], {}],
+ "Name a chain": [`// Use a chain as one piece. Prefixes keep names apart
+etl = etl_get >> etl_clean >> etl_load
+ml = ml_clean >> ml_train
+
+start >> etl >> ml >> report
+fail >> alert`, ["etl", "ml[!pass]", "etl - etl.", ":ml & etl"], {}],
+ "Limit how many run": [`// Never more than two at once
+start >> {a b c d} >> finish
+{a b c d}[running] < 3
+
+d[owner] = ana`, ["running", "{running waiting} == 0", ".finish[!pass]", "?[owner == ana]"], {}],
+ "Always clean up": [`create >> train >> score >> report
+
+// Clean up once both are over, whatever happened
+over = {pass fail skipped blocked}
+create >> remove
+*{train score}[over] >> remove`, ["{train score}[over]", "create & :remove", ".remove", "?. == 0"], { train: "fail" }],
+ "Code dependencies": [`app >> {auth cart search}
+{auth cart} >> db
+search >> index >> db
+app >> db
+
+{auth cart}[owner] = ana
+{db index}[owner] = ben`, [":db[owner == ana]", "?. & ?.:", "app: & :db", "? & ?:"], {}],
+};
+const REF = [["a >> b","b starts when a passes, unless a's answer took a conditional edge"],["a[pass] >> b","On every pass, whatever a answered"],["a[fail] >> b","When a fails"],["a[fail & reason == slow] >> b","When a fails, and its answer says why"],["a[approve] >> b","When a answers approve"],["a[< 80] >> b","When a answers a number under 80"],["a[score > 80]   a[x.y == z]","A field of a's JSON answer"],["a[done] >> b","The field is there, and isn't false or empty"],["a[x & y]   a[{x y}]   a[!x]","And, or, not"],["fail >> b","If anything fails"],["{a b}","A set of tasks"],["*{a b}[pass]","Are they all?"],["{a b c}[yes] > 1","How many"],["b[fail] >> a","If a was written first: go again from a"],["a[rounds] = 3","At most three times in all"],["a = \"command\"","What the runner should run. This page only pretends"],["a = pass   a = fail   a = word","Use this answer instead of running it"],["name = {a b}   name = a >> b","Name a set or a chain"],["{a b}[running] < 2","On its own line, a limit"],["x@last   x@12","The same question about the run before, or run 12. For the runner: this page keeps no history"],["a[backoff] = {exponential \"1m\"}","For the runner: wait 1m, 2m, 4m before going again. Also linear, or just \"5m\""],["a[owner] = ana","Any other value, for conditions, queries or the runner"],["a.   .a   a:   :a","Next, previous, everything after, everything before"],["a & b   a - b","In both; in a but not b"],["?","Which tasks make this true?"]];
+$("ref").innerHTML = REF.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join("");
+$("pick").innerHTML = Object.keys(EX).map(k => `<option>${esc(k)}</option>`).join("") + '<option value="" hidden>Your own</option>';
+
+let g, frames = [], at = 0, answers = {}, picked = "", playing = 0, kind = "mermaid", svg = null, svgText = "", turn = 0, extension = "";
+function esc(s) { return String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt() + ";"); }
+
+// ---------- Mermaid 13 draws and animates; this page only moves its clock ----------
+// Frame k of the run is second k of the animation, so scrubbing is setCurrentTime.
+const chartText = () => { const f = frames.at(-1); return Graph.mermaid(g, { state: f.state, value: f.value, log: frames.flatMap(x => x.log) }); };
+const ready = (async () => { if (!window.mermaid) throw Error("Mermaid 13 couldn't load. Check your connection and reload."); mermaid.initialize({ startOnLoad: false }); await mermaid.registerPlugins([MermaidRun]); })();
+ready.catch(() => {});
+async function draw(auto) {
+  const mine = ++turn, box = $("chart");
+  try {
+    await ready;
+    const text = chartText(), css = getComputedStyle(box), room = box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const wide = s => +/viewBox="\S+ \S+ (\S+)/.exec(s)[1];
+    let s = (await mermaid.render("run", text)).svg;
+    if (wide(s) > room * 1.12) s = (await mermaid.render("run", text.replace("flowchart LR", "flowchart TB"))).svg;
+    if (mine !== turn) return;
+    const holder = document.createElement("div"); holder.innerHTML = s;
+    svg = holder.firstElementChild; svgText = s;
+    const w = wide(s), k = Math.min(1.15, Math.max(.6, room / w));
+    svg.setAttribute("width", w * k); svg.style.width = w * k + "px";
+    box.replaceChildren(svg); svg.pauseAnimations();
+    for (const n of g.tasks) {
+      const t = node(n); if (!t) continue;
+      t.setAttribute("tabindex", 0); t.setAttribute("role", "button"); t.onclick = () => choose(n);
+      t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); t.onclick(); } };
+      if (answers[n]) { const r = t.querySelector("rect"), x = document.createElementNS(NS, "text"); x.setAttribute("class", "tag"); x.setAttribute("y", +r.getAttribute("y") + +r.getAttribute("height") + 5); x.textContent = answers[n].length > 13 ? answers[n].slice(0, 12) + "…" : answers[n]; t.append(x); }
+    }
+    auto ? play() : show();
+  } catch (e) { if (mine === turn) { svg = null; const p = document.createElement("p"); p.textContent = e.message; box.replaceChildren(p); show(); } }
+}
+function choose(n) {
+  picked = n; $("mock").hidden = false; $("hint").hidden = true; $("mock").firstChild.textContent = `${n} answers`; $("reply").value = answers[n] || "";
+  $("picks").innerHTML = ["pass", "fail", ...Graph.choices(g, n)].map(w => `<button type="button">${esc(w)}</button>`).join(""); help();
+}
+function help(bad) { $("mockhelp").className = bad ? "bad" : ""; $("mockhelp").textContent = bad || 'pass, fail, a word, a number or JSON. Use commas for one answer per round. A failure can say why: fail {"reason": "slow"}'; }
+function reply(text) { try { Play.read(text); } catch (e) { return help(e.message); } text.trim() ? answers[picked] = text.trim() : delete answers[picked]; $("reply").value = text; help(); restart(true); store(); }
+const node = n => svg?.querySelector(`.node[data-ast="n:${n}"], .node[data-ast="n:${n}_"]`);
+function show(live) {
+  if (!g || !frames.length) return;
+  const f = frames[at], q = ask(f);
+  if (svg) {
+    if (!live) svg.setCurrentTime(at + .97);
+    for (const n of g.tasks) { const t = node(n); t?.classList.toggle("dim", !!q && !q.includes(n)); t?.setAttribute("aria-label", `${n}, ${f.state[n]}${answers[n] ? ", answers " + answers[n] : ""}`); }
+    for (const e of svg.querySelectorAll(".edge")) { const ends = e.dataset.ast.slice(2).split(">"); e.classList.toggle("dim", !!q && !ends.every(x => q.includes(x) || q.includes(x.slice(0, -1)))); }
+  }
+  $("note").textContent = f.note; $("note").className = f.bad ? "bad" : "";
+  $("at").max = frames.length - 1; $("at").value = at; $("back").disabled = at === 0; $("next").disabled = at === frames.length - 1;
+  $("log").innerHTML = frames.slice(0, at + 1).flatMap((x, i) => x.log.map((l, k) => `<li><span>${k ? "" : i + 1}</span><span>${esc(l)}</span></li>`)).join("");
+  $("log").scrollTop = 1e6;
+}
+function ask(f) {
+  const s = $("ask").value.trim(), a = $("answer"); a.className = "";
+  if (!s) { a.textContent = "Matching tasks light up, and the answer follows the run."; return null; }
+  try {
+    const v = Graph.query(g, s, f);
+    if (typeof v === "boolean") { a.textContent = v ? "True" : "False"; return null; }
+    const said = n => { const x = v.shows[n].value; return x === undefined || !v.path.length && v.items.length > 3 ? n : `${n} (${typeof x === "string" ? x : JSON.stringify(x)})`; };
+    a.textContent = !v.items.length ? "None" : v.kind === "tasks" ? `${v.items.length} ${v.items.length === 1 ? "task" : "tasks"}: ${v.items.map(said).join(", ")}` : v.items.join(", ");
+    return v.kind === "tasks" ? v.items : null;
+  } catch (e) { a.className = "bad"; a.textContent = e.message; return null; }
+}
+const ABOUT = { alloy: "Every possible run, for Alloy 6. If you've asked a question above, it checks whether that can ever be true.", mermaid: "The whole run. Mermaid 13 with the extension plays all of it; without the extension you still get the moving dots.", svg: "Save as run.svg. It plays anywhere an image can go.", extension: "Save as mermaid-run.js, then: await mermaid.registerPlugins([MermaidRun])" };
+async function out() {
+  if (!extension && kind === "extension") try { extension = await (await fetch("mermaid-run.js")).text(); } catch { extension = ""; }
+  let t = "";
+  try { t = kind === "mermaid" ? chartText() : kind === "svg" ? svgText : kind === "extension" ? extension || "Couldn't load the file." : Graph.alloy(g, $("answer").className ? "" : $("ask").value); } catch (e) { t = "Can't export this: " + e.message; }
+  $("out").textContent = t; $("about").textContent = ABOUT[kind];
+  document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === kind));
+}
+function stop() { cancelAnimationFrame(playing); playing = 0; svg?.pauseAnimations(); $("go").textContent = at === frames.length - 1 ? "Replay" : "Play"; }
+function play() {
+  if (!svg) return; stop(); if (at >= frames.length - 1) at = 0;
+  svg.setCurrentTime(at); svg.unpauseAnimations(); $("go").textContent = "Pause"; show(true);
+  const tick = () => {
+    const t = svg.getCurrentTime(), k = Math.min(frames.length - 1, Math.floor(t));
+    if (k !== at) { at = k; show(true); }
+    if (t >= frames.length - .03) { at = frames.length - 1; stop(); show(); return; }
+    playing = requestAnimationFrame(tick);
+  };
+  playing = requestAnimationFrame(tick);
+}
+function restart(auto) { stop(); frames = Play.sim(g, Object.fromEntries(Object.entries(answers).filter(([n]) => g.tasks.includes(n)).map(([n, a]) => [n, Play.read(a)]))); at = 0; draw(auto).then(out); }
+const keep = () => ({ src: $("src").value, ask: $("ask").value, answers });
+const store = () => { try { localStorage.graphlang3 = JSON.stringify(keep()); } catch {} window.claude?.hot?.snapshot?.(keep); };
+function load(auto) {
+  try {
+    const n = Graph.load($("src").value); if (!n.tasks.length) throw Error("Add a line such as a >> b");
+    g = n; $("err").textContent = ""; if (!g.tasks.includes(picked)) { $("mock").hidden = true; $("hint").hidden = false; }
+    restart(auto);
+  } catch (e) { $("err").textContent = e.message; }
+  store();
+}
+function example(k, auto) { const [s, qs, a] = EX[k]; $("pick").value = k; $("src").value = s; $("ask").value = ""; answers = { ...a }; picked = ""; chips(qs); load(auto); }
+function chips(qs) { $("tries").innerHTML = qs.map(q => `<button>${esc(q)}</button>`).join(""); }
+
+$("pick").onchange = e => example(e.target.value, true);
+$("tries").onclick = e => { if (e.target.tagName === "BUTTON") { $("ask").value = e.target.textContent; show(!!playing); if (kind === "alloy") out(); } };
+$("ask").oninput = () => { show(!!playing); if (kind === "alloy") out(); window.claude?.hot?.snapshot?.(keep); };
+$("mock").onsubmit = e => { e.preventDefault(); reply($("reply").value); };
+$("picks").onclick = e => { if (e.target.tagName === "BUTTON") reply(e.target.textContent); };
+$("clear").onclick = () => { $("ask").value = ""; show(!!playing); if (kind === "alloy") out(); };
+let wait; $("src").oninput = () => { $("pick").value = ""; clearTimeout(wait); wait = setTimeout(load, 350); window.claude?.hot?.snapshot?.(keep); };
+$("go").onclick = () => playing ? (stop(), show()) : play();
+$("next").onclick = () => { stop(); if (at < frames.length - 1) at++; show(); stop(); };
+$("back").onclick = () => { stop(); if (at) at--; show(); stop(); };
+$("at").oninput = e => { stop(); at = +e.target.value; show(); stop(); };
+document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { kind = b.dataset.k; out(); });
+$("copy").onclick = async () => { let ok = true; try { await navigator.clipboard.writeText($("out").textContent); } catch { ok = false; getSelection().selectAllChildren($("out")); } $("copy").textContent = ok ? "Copied" : "Selected"; setTimeout(() => $("copy").textContent = "Copy", 1500); };
+let width = 0; const ro = new ResizeObserver(() => { const w = $("chart").clientWidth; if (width && g && w !== width) { stop(); draw(); } width = w; });
+
+function start(saved) {
+  if (!saved?.src) try { saved = JSON.parse(localStorage.graphlang3); } catch {}
+  const first = Object.keys(EX)[0], known = Object.keys(EX).find(k => EX[k][0] === saved?.src);
+  if (saved?.src && !known) { chips(EX[first][1]); $("pick").value = ""; $("src").value = saved.src; $("ask").value = saved.ask || ""; answers = saved.answers || {}; load(true); if (!g) example(first, true); }
+  else example(known || first, true);
+  ro.observe($("chart"));
+}
+const hot = window.claude?.hot; hot?.ready ? hot.ready(start) : start(hot?.data);
+}
+</script>
+</body></html>
