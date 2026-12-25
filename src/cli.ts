@@ -8,15 +8,15 @@ import { type Graph, type Json, alloy, forward, load, query } from "./index.ts";
 import { execute, recover } from "./run.ts";
 import { check } from "./settings.ts";
 
-const HELP = `graphula run ci.graph                   run it now
-  --for 2026-12-20                   what the run is for (today, if you don't say)
-  --set test=fail,pass               use these answers instead of running a task, one per round, with no waiting
-graphula resume ci.graph                carry on a run that was cut short
-graphula again ci.graph fail            run part of a run again: any query, and all that follows
-graphula ask ci.graph 'fail - fail@last'
-graphula history ci.graph
-graphula alloy ci.graph 'merge[running]'   write ci.als, asking whether that can ever be true
-graphula serve [folder]                 stay on: start runs from cron and watch, resume cut-short ones, and show them in a browser
+const HELP = `verdi run ci.graph                      run it now
+  --for 2026-12-20                      what the run is for (today, if you don't say)
+  --set test=fail,pass                  use these answers instead of running a task, one per round, with no waiting
+verdi resume ci.graph                   carry on a run that was cut short
+verdi again ci.graph fail               run part of a run again: any query, and all that follows
+verdi ask ci.graph 'fail - fail@last'
+verdi history ci.graph
+verdi alloy ci.graph 'merge[running]'   write ci.als, asking whether that can ever be true
+verdi serve [folder]                    stay on: start runs from cron and watch, resume cut-short ones, and show them in a browser
   --port 4321
 resume, again and ask take the latest run, or the last one --for something.`;
 
@@ -52,7 +52,7 @@ if (!command || command === "help" || command === "--help") { console.log(HELP);
 if (command === "serve") serve(file || ".", +(flags.port?.[0] || 4321));
 else {
   if (!["run", "resume", "again", "ask", "history", "alloy"].includes(command)) die(`There's no command "${command}"\n\n${HELP}`);
-  if (!file) die(`Which graph? For example: graphula ${command} ci.graph`);
+  if (!file) die(`Which graph? For example: verdi ${command} ci.graph`);
   let g!: Graph; try { g = load(readFileSync(file, "utf8")); check(g); } catch (e) { die((e as Error).message); }
   if (command === "run") await carry(g, create(file, g, flags.for?.[0]));
   if (command === "history") for (const r of past(file)) console.log(`${String(r.n).padStart(4)}  ${r.for.padEnd(18)} ${minute(new Date(r.started))}  ${(r.done || (going(r) ? "running" : "cut short")).padEnd(10)} ${g.tasks.filter(n => ["fail", "running"].includes(r.state[n])).map(n => `${n} ${r.state[n]}`).join(", ")}`.trimEnd());
@@ -71,7 +71,7 @@ else {
     if (command === "again") {
       try { const v = query(g, ask, seen(file, r)); if (typeof v !== "boolean" && v.kind === "tasks") picked = v.items; } catch (e) { die((e as Error).message); }
       if (!picked.length) die(`"${ask}" doesn't pick any tasks in that run`);
-    } else if (r.done) die("That run already finished. To run part of it again, use graphula again");
+    } else if (r.done) die("That run already finished. To run part of it again, use verdi again");
     for (const n of recover(r)) console.log(`Stopped ${n}, left over from before`);
     for (const n of new Set(picked.flatMap(n => [n, ...forward(g, n)]))) { r.state[n] = "waiting"; delete r.value[n]; delete r.rounds[n]; r.due[n] = 0; r.log.push(`${n} waiting: going again`); }
     await carry(g, r);

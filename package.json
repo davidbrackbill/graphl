@@ -1,11 +1,11 @@
 {
-  "name": "graphula",
+  "name": "verdigris",
   "version": "0.1.0",
   "description": "Describe a job as a graph, check every possible run, run it and watch it",
   "scripts": {
     "test": "bun test",
     "types": "tsc -p .",
-    "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/graphula",
+    "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/verdi",
     "playground": "bun build src/playground.ts --format=iife --outfile playground/graph.js && cp src/mermaid-run.js playground/"
   },
   "dependencies": {
@@ -14,7 +14,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "graphula": "src/cli.ts"
+    "verdi": "src/cli.ts"
   },
   "devDependencies": {
     "typescript": "^7.1.2",
