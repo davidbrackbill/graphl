@@ -8,15 +8,15 @@ install {
   backoff = exponential "2s"
   timeout = "2m"
 }
-style { run = "bunx prettier --check ." }
-types { run = "bunx tsc -p ." }
+style = "bunx prettier --check ."
+types = "bunx tsc -p ."
 tests {
   run = "bun test"
   timeout = "5m"
 }
-build { run = "bun run build" }
+build = "bun run build"
 
 // The one-file build has to run a graph by itself
-smoke { run = "./dist/grpl run release.graph --quiet && rm -rf runs/release" }
+smoke = "./dist/grpl run release.graph --quiet && rm -rf runs/release"
 
-report { run = "tail -n 15 $RUN_DIR/*.log" }
+report = "tail -n 15 $RUN_DIR/*.log"

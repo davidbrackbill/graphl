@@ -18,6 +18,8 @@ export function load(src: string): Graph {
   const p = parser(lex(src));
   const jobs = new Map<string, Job>();
   const blocks = new Map<string, { at: Token; set: Partial<Job> }>();
+  /** Commands written as a = "command". */
+  const runs: typeof blocks = new Map();
   const chains: Chain[] = [];
 
   while (!p.at("end")) {
@@ -30,8 +32,16 @@ export function load(src: string): Graph {
       chains.push({ at: first, sides: [one(n)], name: "" });
     } else {
       const name = p.at("name") && p.at("=", 1) ? String(p.take("name")!.v) : "";
-      if (name && p.take("=") && (p.at("text") || p.at("number")))
-        bad(first, `Settings go in a block: ${name} { run = "command" }`);
+      if (name) p.take("=");
+      const run = name && p.take("text");
+      if (run) {
+        if (runs.has(name)) bad(first, `${name} already has a command`);
+        runs.set(name, { at: first, set: { run: String(run.v) } });
+        chains.push({ at: first, sides: [one(name)], name: "" });
+        if (!p.at("\n")) bad(p.here(), `Didn't expect ${p.shown()} after the command`);
+        continue;
+      }
+      if (name && p.at("number")) bad(first, `Settings go in a block: ${name} { tries = 3 }`);
       if (name && chains.some((c) => c.name === name)) bad(first, `${name} is named twice`);
       chains.push({ at: first, name, ...chain(p, name) });
     }
@@ -56,7 +66,9 @@ export function load(src: string): Graph {
       if (j.scope) bad(c.at, `${n} is already inside ${j.scope}`);
       j.scope = c.name;
     }
-  for (const [n, b] of blocks) {
+  for (const [n, b] of [...runs, ...blocks]) {
+    if (b.set.run !== undefined && jobs.get(n)!.run !== undefined)
+      bad(b.at, `${n} has two commands`);
     const extra =
       jobs.get(n)!.holds && Object.keys(b.set).find((k) => !["tries", "backoff"].includes(k));
     if (extra)

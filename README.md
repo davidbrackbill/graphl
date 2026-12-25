@@ -58,9 +58,12 @@ forward; to do something again, give it `tries`. A line ends where it ends, exce
 
 Settings go in one block per job. A named chain takes `tries` and `backoff`, and is tried again from the top.
 
+`test = "bun test"` says what a job does. With no command, it just passes. The rest goes in a block, and the command can
+go there too:
+
 | Setting | Meaning |
 |---|---|
-| `run = "command"` | What the job does. With nothing set, it just passes |
+| `run = "command"` | The same as `test = "command"` |
 | `tries = 3` | Three goes in all. 1 unless you set it |
 | `backoff = "5m"` | Wait before each new try. `linear "1m"` waits 1m, 2m, 3m; `exponential "1m" "30m"` waits 1m, 2m, 4m, up to 30m |
 | `timeout = "10m"` | Ask it to stop after that, and make it stop 5s later. It ends with 124 |
@@ -78,7 +81,7 @@ A failure stays a failure unless its line ends with a number. A graph, or a name
 Lines about the whole graph start once everything else is over. They don't change its code, unless they end with a
 number, or fail when nothing else did.
 
-`grpl` exits with the graph's code, so a graph can be a job in another: `release { run = "grpl run release.graph" }`,
+`grpl` exits with the graph's code, so a graph can be a job in another: `release = "grpl run release.graph"`,
 then `release[3] >> open_ticket`. `grpl` itself uses 2 for a graph that never started, such as one with a mistake in
 it, and 130 when you stop it. A job that ends with 2 looks the same from outside.
 

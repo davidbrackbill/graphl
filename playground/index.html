@@ -638,7 +638,7 @@ test >> deploy
           ["work = a >> b", "A job made of jobs. Outside it, use only its name"],
           ["work { tries = 3 }", "If anything in it fails, start again from the top"],
           ["Settings"],
-          ['a { run = "make a" }', "The command. This page only pretends"],
+          ['a = "make a"', "The command. This page only pretends"],
           ["tries = 3", "Three goes in all. 1 unless you set it"],
           [
             'backoff = "5m"\nbackoff = linear "1m"\nbackoff = exponential "1m"',

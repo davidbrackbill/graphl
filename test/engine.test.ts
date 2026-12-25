@@ -272,7 +272,11 @@ test("mistakes are explained", () => {
     ["a >> 3 >> b", "Didn't expect >>"],
     ["a >> b >> a", "again = a >> b, with again { tries = 3 }"],
     ["!a >> a", "To retry it, use a { tries = 3 }"],
-    ['a = "x"', "Settings go in a block"],
+    ["a = 3", "Settings go in a block"],
+    ['a = "x"\na = "y"', "Line 2: a already has a command"],
+    ['a = "x"\na { run = "y" }', "a has two commands"],
+    ['a = "x" >> b', "after the command"],
+    ['w = a >> b\nw = "x"', "only takes tries and backoff"],
     ["a[tries] = 3", "only holds exit codes"],
     ["a { rounds = 3 }", "no setting called rounds"],
     ["a { tries = 0 }", "1 or more"],
@@ -290,6 +294,11 @@ test("mistakes are explained", () => {
     ['w = a >> b\nw { run = "x" }', "only takes tries and backoff"],
   ])
     expect(() => G.load(src)).toThrow(says);
+});
+test("a command can be written on its own", () => {
+  const { jobs } = G.load('a >> b\na = "x >> y"\na { tries = 2 }\nb { run = "z" }\nc = "alone"');
+  expect(jobs.get("a")).toMatchObject({ run: "x >> y", tries: 2 });
+  expect([jobs.get("b")!.run, jobs.get("c")!.run]).toEqual(["z", "alone"]);
 });
 test("the graphs in this folder load", () => {
   for (const f of readdirSync(".").filter((f) => f.endsWith(".graph")))

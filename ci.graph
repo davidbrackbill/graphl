@@ -15,7 +15,7 @@ patch {
   run = "python3 tasks/patch.py"
   timeout = "5s"
 }
-test { run = "python3 tasks/test.py" }
-review { run = "python3 tasks/review.py" }
-merge { run = "python3 tasks/merge.py" }
-tell_me { run = "python3 tasks/tell_me.py" }
+test = "python3 tasks/test.py"
+review = "python3 tasks/review.py"
+merge = "python3 tasks/merge.py"
+tell_me = "python3 tasks/tell_me.py"
