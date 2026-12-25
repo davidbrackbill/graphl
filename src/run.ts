@@ -1,85 +1,79 @@
-// Carries out one run of a graph. Graph.step decides; this starts commands, waits, and writes everything down.
-import { createWriteStream, writeFileSync } from "node:fs";
+// Carries out one run of a graph. step.ts decides; this starts commands, waits, and writes everything down.
+import { createWriteStream } from "node:fs";
+import { constants } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { broken } from "./evaluate.ts";
-import { type Process, type Run, alive, around, born, save, stop } from "./history.ts";
-import { pause, seconds, setting } from "./settings.ts";
-import { choices, outcome, step } from "./step.ts";
-import type { Graph, Json, Live, RunRef, State } from "./types.ts";
+import { text } from "./chart.ts";
+import { type Process, type Run, alive, born, save, stop, write } from "./history.ts";
+import { active, advance, start, verdict } from "./step.ts";
+import { seconds } from "./time.ts";
+import type { Attempt, Graph, Json } from "./types.ts";
+import type { read } from "./when.ts";
 
-export interface Options { mocks?: Record<string, Json[]>; print?: (task: string, state: string, note: string) => void }
+/** For a failure, the first line like this says more than the last line printed. */
+const TROUBLE = /(?<!\b0 )\b(error|fail|failed|failure|exception|panic)\b/i;
 
-const read = (s: string): Json => { try { return JSON.parse(s) as Json; } catch { return s.trim(); } };
-const show = (v?: Json) => v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v);
+export interface Options { mocks?: Record<string, ReturnType<typeof read>>; print?: (line: string) => void }
 
-/** Stops anything a dead runner left behind, and puts its unfinished tasks back in line. */
+/** Stops anything a dead runner left behind. Its unfinished jobs start over, on the same try. */
 export function recover(r: Run): string[] {
   const left = Object.entries(r.pids).filter(([, p]) => alive(p));
   for (const [, p] of left) stop(p);
-  r.pids = {}; for (const n in r.state) if (r.state[n] === "running") r.state[n] = "waiting";
-  return left.map(([n]) => n);
+  r.pids = {}; return left.map(([n]) => n);
 }
 
 export async function execute(g: Graph, file: string, run: Run, { mocks = {}, print = () => {} }: Options = {}): Promise<Run> {
-  const { state, value, rounds, history, due, dir } = run, here = dirname(resolve(file)), busy = new Map<string, Promise<unknown>>(), live = new Set<Process>(), told = new Map<string, string>();
-  run.runner = { pid: process.pid, born: born(process.pid) }; run.done = ""; save(run);
+  const { dir, progress: p } = run, here = dirname(resolve(file)), live = new Set<Process>();
+  let told = p.frames.length;
+  const note = () => { save(run); write(join(dir, "run.mmd"), text(g, run, false)); for (; told < p.frames.length; told++) p.frames[told].log.forEach(print); };
+  run.runner = { pid: process.pid, born: born(process.pid) }; run.done = "";
+  const quit = (s: NodeJS.Signals) => { for (const c of live) stop(c, "SIGTERM"); run.done = "stopped"; run.ended = Date.now(); note(); process.exit(s === "SIGINT" ? 130 : 143); };
+  process.on("SIGINT", quit); process.on("SIGTERM", quit);
 
-  const set = (n: string, s: State, note = "") => { state[n] = s; run.log.push(`${n} ${s}${note && ": " + note}`); save(run); print(n, s, note); };
-  const reset = (n: string) => { if (state[n] !== "waiting") { delete value[n]; state[n] = "waiting"; run.log.push(`${n} waiting: going again`); } };
-  const times = (n: string) => history[n].filter(h => h !== "blocked" && h !== "skipped").length;
-  // Other runs are read once per decision, so one that ends midway can't be seen two ways.
-  const others = new Map<RunRef, Live | undefined>(), view: Live = { state, value, rounds, at: k => { if (!others.has(k)) others.set(k, around(file, run, k)); return others.get(k); } };
-
-  for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => { for (const p of live) stop(p, "SIGTERM"); run.done = "stopped"; run.ended = Date.now(); save(run); process.exit(130); });
-
-  /** Why a task that is about to go round again isn't starting yet. */
-  function early(n: string): string {
-    const v = setting(g, "backoff", n), k = times(n); if (!k || v === undefined || mocks[n]) return "";
-    due[n] ??= Date.now() + pause(v, k) * 1000;
-    return Date.now() < due[n] ? `${+pause(v, k).toFixed(2)}s before running again` : "";
-  }
-  function finish(n: string, v?: Json, failed = false) {
-    delete run.pids[n]; delete due[n];
-    const end = outcome(g, n, v, failed);
-    if (end.value === undefined) delete value[n]; else value[n] = end.value;
-    writeFileSync(join(dir, n + ".json"), JSON.stringify(end.value ?? v ?? null));
-    history[n].push(end.value !== undefined && typeof end.value !== "object" ? String(end.value) : end.state);
-    set(n, end.state, end.why || show(end.value));
-  }
-  async function start(n: string) {
-    const round = times(n) + 1, does = g.does.get(n); told.delete(n);
-    set(n, "running", round > 1 ? `round ${round}` : ""); await null;
-    if (mocks[n]) return finish(n, mocks[n][Math.min(round, mocks[n].length) - 1]);
-    if (does?.run === undefined) return finish(n, does?.is);
-    const log = createWriteStream(join(dir, n + ".log")), limit = setting(g, "timeout", n);
-    const p = Bun.spawn(["/bin/sh", "-c", does.run], { cwd: here, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, TASK: n, ROUND: String(round), RUN_FOR: run.for, RUN_DIR: dir, CHOICES: choices(g, n).join(" ") } });
-    const me = { pid: p.pid, born: born(p.pid) }; let out = "", late = false; live.add(me); run.pids[n] = me; save(run);
-    const clock = limit === undefined ? undefined : setTimeout(() => { late = true; stop(me); }, seconds(limit) * 1000);
-    const words = new TextDecoder();
-    await Promise.all([(async () => { for await (const c of p.stdout) { out += words.decode(c, { stream: true }); log.write(c); } })(), (async () => { for await (const c of p.stderr) log.write(c); })()]);
-    const code = await p.exited; clearTimeout(clock); live.delete(me); log.end();
-    const said = read(out.trimEnd().split("\n").at(-1) ?? "");
-    if (late) finish(n, { reason: "timeout" }, true);
-    else if (code === 0) finish(n, said);
-    else finish(n, said && typeof said === "object" ? said : { reason: p.signalCode ? "killed" : "exit", ...(p.signalCode ? {} : { code }), ...(said === "" ? {} : { said }) }, true);
+  /** Runs one attempt and fills in how it ended. */
+  async function work(a: Attempt) {
+    const n = a.job, job = g.jobs.get(n)!, end = (code: number, json?: Json, said?: string) => { delete run.pids[n]; Object.assign(a, { state: code ? "fail" : "pass", code, json, said, ended: Date.now() }); write(join(dir, n + ".json"), JSON.stringify(json ?? null)); };
+    a.began = Date.now(); await null;
+    if (mocks[n]) { const m = mocks[n][Math.min(a.try, mocks[n].length) - 1]; return end(m.code, m.json); }
+    if (!job.run) return end(0);
+    const path = join(dir, `${n}.${a.try}.log`), logs = [createWriteStream(path), createWriteStream(join(dir, n + ".log"))];
+    const c = Bun.spawn(["/bin/sh", "-c", job.run], { cwd: here, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, JOB: n, TRY: String(a.try), TRIES: String(job.tries), RUN_FOR: run.for, RUN_DIR: dir } });
+    const me = { pid: c.pid, born: born(c.pid) }; let last = "", trouble = "", late = false; live.add(me); run.pids[n] = me; save(run);
+    const clock = job.timeout === undefined ? undefined : setTimeout(() => { late = true; stop(me); }, seconds(job.timeout) * 1000);
+    // Keep the last full line of each stream: stdout's may be JSON, and either says what happened.
+    const listen = async (s: ReadableStream<Uint8Array>) => {
+      const words = new TextDecoder(); let rest = "", mine = "";
+      const hear = (l: string) => { l = l.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim(); if (l) mine = last = l; if (!trouble && TROUBLE.test(l)) trouble = l; };
+      for await (const x of s) { for (const l of logs) l.write(x); const ls = (rest + words.decode(x, { stream: true })).split("\n"); rest = ls.pop()!; ls.forEach(hear); }
+      hear(rest); return mine;
+    };
+    const [out] = await Promise.all([listen(c.stdout), listen(c.stderr)]);
+    await c.exited; clearTimeout(clock); live.delete(me);
+    await Promise.all(logs.map(l => new Promise(done => l.end(done))));
+    if (late) return end(124, undefined, `stopped after ${job.timeout}`);
+    const code = c.signalCode ? 128 + (constants.signals[c.signalCode as NodeJS.Signals] ?? 0) : c.exitCode!;
+    let json: Json | undefined; try { const x = JSON.parse(out) as Json; if (x && typeof x === "object" && !Array.isArray(x)) json = x; } catch {}
+    end(code, json, c.signalCode ? `stopped by ${c.signalCode}` : json && last === out ? undefined : code && trouble || last || undefined);
   }
 
-  let broke;
-  for (;;) {
-    others.clear();
-    if ((broke = broken(g, view)[0])) break;
-    const next = step(g, view); let held = false;
-    for (const s of ["skipped", "blocked"] as const) for (const n of next[s]) { history[n].push(s); set(n, s); }
-    if (next.skipped.length || next.blocked.length) continue;
-    if (next.again.length) { const { to, tasks } = next.again[0]; rounds[to] = (rounds[to] || 1) + 1; tasks.forEach(reset); save(run); continue; }
-    const wait = (n: string, why: string) => { held = true; if (told.get(n) !== why) { told.set(n, why); print(n, "waiting", why); save(run); } };
-    for (const n of next.waits) wait(n, "for another run to end");
-    for (const n of next.start) { const why = early(n); if (why) wait(n, why); else busy.set(n, start(n).then(() => busy.delete(n))); }
-    if (!busy.size && !held) break;
-    await Promise.race([...busy.values(), ...(held ? [Bun.sleep(250)] : [])]);
-  }
-  if (broke) for (const p of live) stop(p, "SIGTERM");
-  const any = (...s: State[]) => g.tasks.some(n => s.includes(state[n]));
-  run.done = broke ? "stopped" : any("waiting") ? "stuck" : any("fail", "blocked") ? "fail" : "pass"; run.ended = Date.now(); save(run);
+  // Jobs end in their own time. Each one moves the run on.
+  await new Promise<void>((done, fail) => {
+    let open = 0;
+    const launch = (as: Attempt[]) => {
+      for (const a of as) {
+        open++;
+        if (a.state === "backoff") {
+          a.due ??= Date.now() + (mocks[a.job] ? 0 : seconds(a.wait!) * 1000);
+          sleep(a, () => { open--; if (p.now[a.job] === a.id && a.state === "backoff") move([], [a]); else if (!open) done(); });
+        } else work(a).then(() => { open--; move([a], []); }).catch(fail);
+      }
+    };
+    const move = (ended: Attempt[], rested: Attempt[]) => { try { const next = advance(g, p, ended, rested); launch(next); note(); if (!open) done(); } catch (e) { fail(e); } };
+    // Timers can't be longer than about 24 days, and a cancelled wait shouldn't keep the run open.
+    const sleep = (a: Attempt, then: () => void) => { const left = a.due! - Date.now(); if (left <= 0 || p.now[a.job] !== a.id) then(); else setTimeout(() => sleep(a, then), Math.min(left, 250)); };
+    const left = active(g, p);
+    launch(left.length ? left : p.frames.length ? [] : start(g, p)); note(); if (!open) done();
+  });
+  process.off("SIGINT", quit); process.off("SIGTERM", quit);
+  run.done = verdict(g, p).done; run.ended = Date.now(); note();
   return run;
 }

@@ -1,28 +1,22 @@
 // Build, check from several sides, let three reviewers vote, then ship by size
-checks = {lint coverage scan}
-votes = {ann bob cy}
+setup >> build >> {lint coverage scan}
 
-setup >> build >> checks
-*checks[pass] >> votes
-{lint coverage scan ann bob cy}[running] < 3
+// coverage exits 3 when it's low. That opens a ticket, but doesn't stop the release
+{lint scan coverage | coverage[3]} >> {ann bob cy} > 1 >> size
+coverage[3] >> ticket
 
 // Two approvals are enough. Two rejections stop it
-votes[approve] > 1 >> size
-votes[reject] > 1 >> rework
+!{ann bob cy} > 1 >> rework
+!{ann bob cy} >> note_objection
 
-// Low coverage doesn't stop the release, it opens a ticket
-coverage[< 80] >> ticket
+// size exits 10 for a small change and 11 for a large one
+size[10] >> ship_now
+size[11] >> canary
+ship_now | canary >> announce
 
-// One answer picks the path
-size[small] >> ship_now
-size[large] >> canary
-{ship_now canary}[pass] >> announce
+// A flaky job tries again by itself
+!scan >> scan
+scan { tries = 3 }
 
-// A flaky task tries again by itself
-scan[fail] >> scan
-scan[rounds] = 3
-
-// Clean up, whatever happened
-over = {pass fail skipped blocked}
-setup >> cleanup
-*{build size rework ship_now canary announce}[over] >> cleanup
+// Clean up once, however it ends
+announce | rework | !{setup build lint size ship_now canary} >> cleanup

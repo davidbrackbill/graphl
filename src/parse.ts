@@ -1,118 +1,82 @@
-import { type Compare, type Expr, type Filter, type Value, isFilter } from "./types.ts";
+import type { Test, When } from "./types.ts";
 
-// Stands for "whatever this bracket is attached to" until the bracket is complete.
-const HERE: Expr = { op: "?" };
+export interface Token { t: string; v?: string | number; line: number }
+export const bad = (k: { line: number }, m: string): never => { throw Error(`Line ${k.line}: ${m}`); };
 
-const HINT: Record<string, string> = { "+": "use {a b} to join sets", "|": "there is no | here", "(": "group with { } instead", ")": "group with { } instead", "->": "use >> for edges", "=>": "use >> for edges", "^": "use : for the whole chain, as in a: or :a" };
-export interface Token { t: string; v: string; line: number; fresh: boolean; sp: boolean }
-
-export function lex(src: string, line = 1): Token[] {
-  const out: Token[] = []; let i = 0, fresh = true, sp = true;
-  while (i < src.length) {
-    const s = src.slice(i); let m: RegExpExecArray | null;
-    if ((m = /^\n/.exec(s))) { line++; fresh = sp = true; }
-    else if ((m = /^(\s+?|\/\/[^\n]*)/.exec(s))) sp = true;
-    else {
-      const bad = /^(->|=>|[+|()^])/.exec(s);
-      m = /^[A-Za-z_]\w*/.exec(s) || /^\d+(\.\d+)?/.exec(s) || /^"(?:[^"\\\n]|\\.)*"/.exec(s) || /^(>>|==|[=<>{}\[\].:*&?!@-])/.exec(s);
-      if (bad || !m) throw Error(`Line ${line}: ${bad ? HINT[bad[0]] : `unexpected ${s[0]}`}`);
-      const v = m[0], t = /^[A-Za-z_]/.test(v) ? "name" : /^\d/.test(v) ? "num" : v[0] === '"' ? "text" : v;
-      out.push({ t, v, line, fresh, sp }); fresh = sp = false;
+export function lex(src: string): Token[] {
+  const out: Token[] = [], re = /\/\/[^\n]*|[ \t\r]+|(\n)|("(?:[^"\\\n]|\\.)*")|(-?\d+(?:\.\d+)?(?!\w))|([A-Za-z_]\w*)|(>>|==|!=|<=|>=|[<>|&!{}()[\]=.,:])/gy;
+  let line = 1, depth = 0;
+  while (re.lastIndex < src.length) {
+    const from = re.lastIndex, m = re.exec(src);
+    if (!m) bad({ line }, src[from] === "*" ? "{a b} already means all of them, so drop the *" : src[from] === '"' ? "This text needs a closing quote" : `Didn't expect ${src[from]}`);
+    const [, nl, str, num, name, op] = m!;
+    if (nl) { if (!depth && out.length && !["\n", ">>", "|"].includes(out.at(-1)!.t)) out.push({ t: "\n", line }); line++; continue; }
+    if (str) { let v = ""; try { v = JSON.parse(str); } catch { bad({ line }, `Can't read ${str}. Write \\\\ for a backslash`); } out.push({ t: "text", v, line }); }
+    else if (num) out.push({ t: "number", v: +num, line });
+    else if (name) out.push({ t: "name", v: name, line });
+    else if (op) {
+      if ("{[(".includes(op)) depth++; if ("}])".includes(op)) depth = Math.max(0, depth - 1);
+      if ([">>", "|"].includes(op) && out.at(-1)?.t === "\n") out.pop();      // a line may go on below
+      out.push({ t: op, line });
     }
-    i += m[0].length;
   }
+  out.push({ t: "\n", line }, { t: "end", line });
   return out;
 }
 
 export function parser(toks: Token[]) {
-  let p = 0;
-  const at = (...ts: string[]) => !!toks[p] && ts.includes(toks[p].t);
-  const eat = (t: string): Token | null => at(t) ? toks[p++] : null;
-  const fail = (msg: string): never => { throw Error(toks[p] ? `at "${toks[p].v}", ${msg}` : `at the end, ${msg}`); };
-  const want = (t: string, what?: string): Token => eat(t) || fail(`expected ${what || t}`);
-  const value = (): Value => {
-    if (eat("{")) { const xs: Value[] = []; while (toks[p] && !at("}")) xs.push(value()); want("}"); return xs.flat() as Value; }
-    const k = eat("num") || eat("text") || eat("name") || fail("expected a number, a word or \"text\"");
-    return k.t === "num" ? +k.v : k.t === "text" ? k.v.slice(1, -1).replace(/\\(.)/g, "$1") : k.v;
-  };
-  const bracket = (a: Expr): Expr => { const e = tests(a); want("]"); return e; };
-  // [x & y] is [x][y]. "fail" goes first, so [fail & reason == x] and [reason == x & fail] agree.
-  const put = (e: Filter, a: Expr): Filter => {              // the same filter, on something else
-    const base = e.a === HERE ? a : put(e.a as Filter, a);
-    return e.op === "not" ? { ...e, a: base, keep: put(e.keep, a) } : e.op === "any" ? { ...e, a: base, items: e.items.map(x => put(x, a)) } : { ...e, a: base };
-  };
-  const tests = (a: Expr): Filter => {
-    const all = [test(HERE)]; while (eat("&")) all.push(test(HERE));
-    const fails = (e: Filter) => e.op === "look" && e.path.length === 1 && e.path[0] === "fail";
-    return [...all.filter(fails), ...all.filter(e => !fails(e))].reduce<Expr>((a, e) => put(e, a), a) as Filter;
-  };
-  const compare = (a: Expr, path: string[]): Filter => { const c = toks[p++].t as Compare; if (at("=")) fail(`there is no ${c}=. For "80 or more", write [!x < 80]`); return { op: "test", a, path, c, v: value() }; };
-  const test = (a: Expr): Filter => {
-    if (eat("!")) { if (at("!")) fail("one ! is enough"); return { op: "not", a, keep: test(a) }; }
-    if (eat("{")) { const items: Filter[] = []; while (toks[p] && !at("}")) items.push(tests(a)); want("}"); return { op: "any", a, items }; }
-    if (at("==", ">", "<")) return compare(a, []);
-    if (at("num", "text")) return { op: "test", a, path: [], c: "==", v: value() };
-    if (at("name")) {
-      const from = p, path = [toks[p++].v];
-      while (at(".") && !toks[p].sp && toks[p + 1]?.t === "name" && !toks[p + 1].sp) { p++; path.push(toks[p++].v); }
-      if (at("=")) fail("use == to test. To set a value, write task[name] = value on its own line");
-      if (at("==", ">", "<")) return compare(a, path);
-      if (!at(".", ":", "-", "[")) return { op: "look", a, path };
-      p = from;
-    }
-    return { op: "in", a, by: sum() };
-  };
-  const front = (): Expr => {
-    if (eat(":")) return { op: "prev", all: true, a: front() };
-    if (eat(".")) return { op: "prev", a: front() };
-    if (eat("?")) return { op: "?" };
-    if (at("name")) return { op: "name", v: toks[p++].v };
-    if (eat("{")) {
-      const items: Expr[] = [];
-      while (toks[p] && !at("}")) items.push(sum());
-      want("}"); return { op: "set", items };
-    }
-    return fail(at("!") ? "! goes just inside [ ], as in a[!pass]" : at("num") ? "numbers go after ==, > or <" : "expected a task or a set");
-  };
-  const item = (): Expr => {
-    let a: Expr = front();
-    for (;;) {
-      if (at(".", ":") && !toks[p].sp) {
-        const all = toks[p++].t === ":";
-        if (at("name", "{", "?") && !toks[p].sp) fail(all ? "a chain points one way: use a: or :a" : "a dot points one way: use a. or .a");
-        a = { op: "next", all, a };
-      } else if (at("[")) { p++; a = bracket(a); }
-      else if (at("@")) {
-        p++; const k = eat("name") || eat("num") || eat("text") || fail("say which run: @last, @12 or @\"2026-12-20\"");
-        if (k.t === "name" && k.v !== "last") throw Error(`@${k.v} isn't a run. Use @last, @12 or @"2026-12-20"`);
-        a = { op: "at", a, run: k.t === "num" ? +k.v : k.t === "text" ? k.v.slice(1, -1) : "last" };
-      }
-      else return a;
-    }
-  };
-  const sum = (): Expr => { let a = item(); while (at("&", "-")) { const op = toks[p++].t as "&" | "-"; a = { op, a, b: item() }; } return a; };
-  const expr = (): Expr => {
-    if (eat("*")) {
-      const a = item();
-      if (a.op === "at") return { ...a, a: star(a.a) };
-      return star(a);
-    }
-    return rest();
-  };
-  const star = (a: Expr): Expr => {
-    if (!isFilter(a)) return fail("* needs a filter, as in *{a b}[pass]");
-    return { op: "*", a };
-  };
-  const rest = (): Expr => {
-    const a = sum();
-    if (!at("==", ">", "<")) return a;
-    const c = toks[p++].t as Compare;
-    if (at("num")) return { op: "count", c, a, n: +toks[p++].v };
-    if (c !== "==") fail("expected a number");
-    return { op: "same", a, b: sum() };
-  };
-  const end = () => { if (toks[p]) fail(at("=") ? "= can only set name[table] or name, on its own line" : at(">>") ? "edges can't go inside an expression" : "didn't expect this here"); };
-  const only = (...ts: string[]) => at(...ts) && !toks[p + 1];
-  return { at, eat, fail, value, expr, end, only };
-}
+  let i = 0;
+  const at = (t: string, k = 0) => toks[i + k]?.t === t, take = (t: string) => at(t) ? toks[i++] : null, here = () => toks[i];
+  const shown = (k: Token) => k.t === "\n" || k.t === "end" ? "the end of the line" : String(k.v ?? k.t);
+  const need = (t: string, m: string): Token => take(t) || bad(here(), `${m}, not ${shown(here())}`);
+  const list = <T>(one: () => T, sep: string): T[] => { const xs = [one()]; while (take(sep)) xs.push(one()); return xs; };
 
+  const any = (): When => { const xs = list(unit, "|"); return xs.length > 1 ? { op: "any", items: xs } : xs[0]; };
+  function unit(): When {
+    const no = !!take("!");
+    if (no && at("!")) bad(here(), "One ! is enough");
+    if (at("(")) bad(here(), "Group jobs with braces: {a b}");
+    if (take("{")) {
+      const items: When[] = [];
+      while (!at("}")) { if (at("\n") || at("end")) bad(here(), "A { needs a closing }"); if (at(",") || at("&")) bad(here(), "Inside { }, put just a space between jobs"); items.push(any()); }
+      i++;
+      if (!items.length) bad(here(), "Put jobs inside { }");
+      if (at("[")) bad(here(), "Put the [ ] on each job, not on the group");
+      if (items.length > 1 && (at(">") || at(">="))) {
+        const more = toks[i++].t === ">", v = need("number", "Expected how many"), n = +v.v! + (more ? 1 : 0);
+        if (!Number.isInteger(n) || n < 1) bad(v, "Count with a whole number, and at least one job");
+        if (n > items.length) bad(v, `There are only ${items.length} here, so this could never hold`);
+        return { op: "some", items: no ? items.map(flip) : items, n, group: true };       // !{a b c} > 1 counts the ones that failed
+      }
+      const e: When = items.length > 1 ? { op: "all", items, group: true } : items[0];
+      return no ? flip(e) : e;
+    }
+    const n = need("name", "Expected a job's name"), e: When = { op: "job", v: String(n.v), fail: no, line: n.line };
+    if (take("[")) {
+      if (at("name") && at("]", 1) && ["pass", "fail"].includes(String(here().v))) bad(here(), here().v === "pass" ? `Write just ${n.v}. It already means ${n.v} passed` : `Write !${n.v} for when ${n.v} fails`);
+      if (at("number")) { const c = toks[i++], v = +c.v!; if (!Number.isInteger(v) || v < 0 || v > 255) bad(c, "An exit code is a whole number from 0 to 255"); e.test = { op: "code", v }; }
+      else e.test = or();
+      need("]", "Expected ]");
+      if (at("=")) bad(here(), `Settings go in a block: ${n.v} { tries = 3 }`);
+    }
+    return e;
+  }
+  // Not all passed = one failed. Not any passed = all failed. Not 2 of 3 passed = 2 of 3 failed.
+  const flip = (e: When): When => e.op === "job" ? { ...e, fail: !e.fail } : e.op === "some" ? { op: "some", items: e.items.map(flip), n: e.items.length - e.n + 1 } : { op: e.op === "all" ? "any" : "all", items: e.items.map(flip) };
+
+  const or = (): Test => { const xs = list(and, "|"); return xs.length > 1 ? { op: "any", items: xs } : xs[0]; };
+  const and = (): Test => { const xs = list(test, "&"); return xs.length > 1 ? { op: "all", items: xs } : xs[0]; };
+  function test(): Test {
+    if (take("!")) return { op: "not", a: test() };
+    if (at("(")) bad(here(), "There are no ( ) here. & goes before |, and ! goes on one field");
+    const path = [String(need("name", "Expected a field of the job's JSON").v)];
+    while (take(".")) path.push(String(need("name", "Expected a field").v));
+    const c = ["==", "!=", "<=", ">=", "<", ">"].find(o => at(o));
+    if (!c) { if (at("=")) bad(here(), "Compare with =="); return { op: "has", path }; }
+    i++;
+    const v = take("number") || take("text") || take("name") || bad(here(), "Expected a value to compare with");
+    if (!["==", "!="].includes(c) && v.t !== "number") bad(v, `${c} needs a number`);
+    return { op: "is", path, c, v: v.v! };
+  }
+  return { at, take, need, here, any, shown };
+}

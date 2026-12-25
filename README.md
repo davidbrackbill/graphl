@@ -1,90 +1,85 @@
 # Graphl
 
-Describe a job as a graph, check every possible run of it, run it on one machine and watch it.
+Describe a job as a graph, run it on one machine and watch it.
 
 ```text
-check_ci[status == broken] >> patch >> test >> review
-{test[fail] review[verdict == reject]} >> patch
-patch[rounds] = 3
+!{check_ci test review} >> patch >> test >> review >> merge
+!{patch merge} >> tell_me
 
-review[verdict == approve & risk < 4] >> merge
-{review fail} >> tell_me
+patch { tries = 3 }
 ```
 
-![A run that took three rounds](example-run.svg)
+![What happened in a run that went round three times](example-run.svg)
 
     bun install
-    bun src/cli.ts run ci.graph              or, after bun run build: dist/grpl run ci.graph
+    bun src/cli.ts run check.graph           real: graphl's own types, tests and build
     SCENARIO=always_rejected bun src/cli.ts run ci.graph
+    bun src/cli.ts chart ci.graph            what happened in each job, as Mermaid
     bun src/cli.ts serve .                   the daemon: cron, watch, resume, and a page at http://localhost:4321
     bun src/cli.ts help
     bun test
 
-`bun run build` makes one file, `dist/grpl`, that needs nothing installed. The scripts in `tasks/` are pretend; set
-SCENARIO to healthy, fixed, tests_fail_once, rejected_once, long_road, always_rejected, tests_never_pass, risky,
-reviewer_crashes, merge_conflict, gh_down or patch_hangs.
+`bun run build` makes one file, `dist/grpl`, that needs nothing installed. The scripts in `tasks/`, which `ci.graph` uses,
+are pretend; set SCENARIO to healthy, fixed, tests_fail_once, rejected_once, long_road, always_rejected, tests_never_pass,
+risky, reviewer_crashes, merge_conflict or patch_hangs.
 
 | File | What it does |
 |---|---|
-| `src/types.ts` | The shape of an expression, a graph and a run |
-| `src/parse.ts`, `load.ts` | Text to graph |
-| `src/evaluate.ts` | Answers questions |
+| `src/types.ts` | The shape of a condition, a graph and a run |
+| `src/parse.ts`, `load.ts`, `time.ts` | Text to graph |
+| `src/when.ts` | Whether a condition holds, and questions |
 | `src/step.ts` | Decides what happens next. Runs nothing itself |
 | `src/mermaid.ts`, `chart.ts`, `mermaid-run.js` | Charts and playback |
-| `src/alloy.ts` | The Alloy model |
-| `src/run.ts`, `history.ts`, `settings.ts` | Carries out a run and writes it down |
+| `src/run.ts`, `history.ts` | Carries out a run and writes it down |
 | `src/daemon.ts`, `page.html` | Stays on, and shows runs |
 
-The playground is in `playground/`. `bun run playground` builds the engine and chart player it needs; then open
+The playground is in `playground/`, and uses the same engine. `bun run playground` builds what it needs; then open
 `playground/index.html` through any local web server.
-
-**Not done yet:** it has only run pretend tasks, only on Linux, and `ci.als` hasn't been opened in Alloy itself.
 
 ## Language
 
 | Write | Meaning |
 |---|---|
-| `a >> b` | b starts once a passes, unless its answer matched a conditional edge: then it is "otherwise" |
-| `a[pass] >> b` | b starts on every pass, whatever a answered |
-| `a[fail] >> b` | b starts if a fails |
-| `a[approve] >> b` | a answered `approve` |
-| `a[< 80] >> b` | a answered a number under 80 |
-| `a[score > 80] >> b`, `a[s.sec < 50]` | A field in a's JSON answer |
-| `a[approved] >> b` | The field is there, and isn't false or empty |
-| `a[x & y]`, `{a[x] b[y]}`, `a[{x y}]`, `a[!x]` | And, or, or, not |
-| `fail >> b` | Anything failed (except b, and what follows it) |
-| `*{a b}[pass]`, `{a b c}[approve] > 1` | All of them; at least two |
-| `a = "command"` | What a does. With nothing set, it just passes |
-| `a = pass`, `fail`, `word`, `72` | Don't run it, use this answer |
-| An edge back to an earlier task | Go round again from there |
-| `a[rounds] = 3` | At most three times in all |
-| `etl = a >> b`, `jobs = {a b}` | Name a chain or a set |
-| `{a b c}[running] < 3` | On its own line, a limit |
-| `a[fail & reason == timeout]` | a failed, and its answer says why |
-| `a[timeout] = "10m"` | The runner stops it after that, with the answer `{"reason": "timeout"}` |
-| `a[backoff] = "5m"` | Wait before running it again. `{linear "1m"}` waits 1m, 2m, 3m; `{exponential "1m" "30m"}` waits 1m, 2m, 4m, up to 30m |
-| `load[pass]@last >> load` | A question about the run before. `x@12` asks run 12, `x@"2026-12-20"` the run for that day |
-| `{running waiting}@last == 0 >> a` | Don't start until the run before is over |
-| `a[cron] = "0 6 * * *"` | With `grpl serve`: a run at each time. After a gap, only the latest one missed |
-| `a[watch] = "inbox/*.csv"` | With `grpl serve`: a run for each new file, once |
-| `a. .a a: :a ?` | Next, previous, all after, all before, "which tasks?" (for queries) |
+| `a >> b` | When a passes, start b |
+| `!a >> b` | When a fails |
+| `a \| b >> c` | When either passes |
+| `{a b} >> c` | When both have passed |
+| `!{a b} >> c` | As soon as one of them fails |
+| `{!a !b} >> c` | When both have failed |
+| `{a b c} > 1 >> d`, `!{a b c} > 1 >> d` | When more than one has passed; has failed. Also `>=` |
+| `a >> {b c}` | Start both |
+| `a[2] >> b` | a ended with exit code 2 |
+| `a[risk < 4] >> b`, `!a[why == slow] >> b` | a passed, or failed, and its JSON matches. `== != < <= > >= & \| !`, and `x.y` for a field inside a field |
 
-## Tasks
+Each line works alone: with `a >> c` and `b >> c`, the first to pass starts c. It doesn't run twice.
 
-Exit code 0 is a pass; anything else is a fail. The last line printed is the answer: JSON, a number or a word.
-A task can fail and still answer. Without JSON of its own, a failure answers `{"reason": "exit", "code": 1}`.
-A task gets `TASK`, `ROUND`, `RUN_FOR` (what the run is for: a day, or a file), `CHOICES` (the words its edges ask about) and `RUN_DIR`, which holds every task's latest
-answer as `<task>.json` and its log as `<task>.log`.
+Settings go in one block per job:
 
-## Checking with Alloy
+| Setting | Meaning |
+|---|---|
+| `run = "command"` | What the job does. With nothing set, it just passes |
+| `tries = 3` | How many times it may run in all. 1 unless you set it |
+| `backoff = "5m"` | Wait before each new try. `linear "1m"` waits 1m, 2m, 3m; `exponential "1m" "30m"` waits 1m, 2m, 4m, up to 30m |
+| `timeout = "10m"` | Stop it after that, with exit code 124 |
+| `when = {b !c}` | Must also hold before any line starts the job |
+| `cron = "0 6 * * *"` | With `grpl serve`: a run at each time. After a gap, only the latest one missed |
+| `watch = "inbox/*.csv"` | With `grpl serve`: a run for each new file, once |
 
-`grpl alloy ci.graph 'merge[running]'` writes an Alloy 6 model of every possible run. Open it and choose Execute > Execute All.
+## How it runs
 
-- `my_query`: can your question ever be true? An instance is a run where it is; "no instance" means it can't be.
-- `never_stuck`: a counterexample is a run that never ends, or leaves a task waiting.
-- `keeps_rule_1`: a counterexample is a run that breaks that limit.
-- `can_merge`: "no instance" means that task can never start.
+- A job runs again only when a loop leads back to it. Going round clears the results of the rest of that loop, once
+  anything in it that is still running has finished. Jobs outside the loop keep theirs.
+- When a loop comes back but the tries are used up, the job fails and is logged as `exhausted`. `!a` lines still start,
+  but the run fails.
+- Any other failure fails the run only if no line reacts to it.
+- A job that no line started just never ran.
+- `grpl serve` runs one run of each graph at a time.
 
-Answers can be any JSON, so each task gets one atom per kind of answer its conditions can tell apart. The file lists them,
-with an example of each. Order is modelled, clock time isn't: `backoff`, `timeout`, `cron` and `watch` are left out.
-`x@last` can be any way a run could end. An answer matches one word at a time, unless a condition asks for two together.
+## Jobs
+
+Exit code 0 is a pass; anything else is a fail. If the last line printed is a JSON object, conditions can ask about it.
+A job gets `JOB`, `TRY`, `TRIES`, `RUN_FOR` (what the run is for: a day, or a file) and `RUN_DIR`, which holds each
+job's latest JSON as `<job>.json`, its latest output as `<job>.log` and every try's as `<job>.<try>.log`.
+
+Each run's folder also gets `run.mmd` and `run.svg`, which say what happened on every try of every job, and `replay.mmd`
+and `replay.svg`, which play it back. `run.mmd` is kept up to date while the run goes on.

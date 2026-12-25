@@ -1,6 +1,5 @@
 export { load } from "./load.ts";
-export { broken, query } from "./evaluate.ts";
-export { choices, forward, outcome, step } from "./step.ts";
-export { mermaid } from "./mermaid.ts";
-export { alloy } from "./alloy.ts";
+export { choices, holds, query, read } from "./when.ts";
+export { active, advance, current, ends, fresh, start, states, summary, verdict } from "./step.ts";
+export { mermaid, told, tries } from "./mermaid.ts";
 export * from "./types.ts";

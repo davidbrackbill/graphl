@@ -1,4 +1,4 @@
-/* Mermaid 13 extension: plays the `run` block that Graph.mermaid(g, {state, log}) writes.
+/* Mermaid 13 extension: plays the `run` block that Graph.mermaid(g, progress) writes.
      await mermaid.registerPlugins([MermaidRun])       // a <script> tag, or require("./mermaid-run.js") in Node
    Tasks change colour and text as the run goes, in time with the dots Mermaid already draws.
    The final state stays up for `hold` steps, then it loops. Without the extension the chart
@@ -7,7 +7,7 @@ const MermaidRun = (() => {
 const LOOK = {                       // fill, stroke, text, dashed
   waiting: ["#ffffff", "#999999", "#777777", true], running: ["#ffe600", "#000000", "#000000"],
   pass: ["#000000", "#000000", "#ffffff"], fail: ["#c9200f", "#c9200f", "#ffffff"],
-  skipped: ["#ffffff", "#777777", "#555555", true], blocked: ["#ffffff", "#c9200f", "#b3150c", true],
+  backoff: ["#ffffff", "#000000", "#000000", true],
 };
 const HOLD = 2, num = x => +x.toFixed(6);
 
@@ -18,8 +18,8 @@ return {
     const plan = ctx.config.run;
     if (ctx.diagram !== "flowchart" || !plan || typeof plan !== "object") return;
     const rows = Object.entries(plan).filter(([, v]) => typeof v === "string").map(([n, v]) => [n, v.split(",").map(x => {
-      const [, at, look, again] = /^\s*(\d+) (\w+)(?: (\d+))?\s*$/.exec(x) || [];
-      return { at: +at, look, text: again ? `${look}, try ${again}` : look };
+      const [, at, look, more] = /^\s*(\d+) (\w+)(?: (.*?))?\s*$/.exec(x) || [];
+      return { at: +at, look, text: look === "backoff" ? `wait ${more}` : more ? `${look}, ${more}` : look };
     }).filter(x => LOOK[x.look])]);
     const last = Math.max(1, ...rows.flatMap(r => r[1].map(x => x.at))), hold = Math.max(1, Math.min(60, Math.round(+plan.hold) || HOLD));
     const second = +ctx.config.flowchart?.stepDuration || 1, dur = num((last - 1 + hold) * second), frac = s => num((s - 1) * second / dur);

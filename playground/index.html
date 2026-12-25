@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Graph language</title>
-<meta name="claude:search" content="A playground for a small language that describes task graphs. Type a few lines, watch the graph run step by step, tap a task to choose what it answers, ask questions about the graph, and export it to Alloy. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow simulator.">
+<meta name="claude:search" content="A playground for a small language that describes job graphs. Type a few lines, watch the graph run step by step, tap a job to choose how it ends, ask questions about the graph, and export it to Mermaid. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow simulator.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#000,#f4f4f4);--soft:light-dark(#5c5c5c,#adadad);--line:light-dark(#d4d4d4,#444);--run:#ffe600;--bad:light-dark(#c9200f,#e5412f);--badink:light-dark(#b3150c,#ff8a7a);--code:light-dark(#000,#000)}
@@ -44,8 +44,8 @@ main{display:grid;grid-template:"stage" "query" "edit"/minmax(0,1fr);border-top:
 <div id="chart"><p>Loading Mermaid 13…</p></div>
 <p id="note" role="status"></p>
 <div id="play"><button id="go">Play</button><button id="back" aria-label="Step back">Back</button><input id="at" type="range" min="0" value="0" aria-label="Position in the run"><button id="next" aria-label="Step forward">Step</button></div>
-<p class="hint" id="hint">Tap a task to choose what it answers. Nothing here runs for real.</p>
-<form id="mock" hidden><label for="reply"></label><div><input id="reply" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pass"><button>Set</button></div><div id="picks"></div><p id="mockhelp">pass, fail, a word, a number or JSON. Use commas for one answer per round. A failure can say why: fail {&quot;reason&quot;: &quot;slow&quot;}</p></form>
+<p class="hint" id="hint">Tap a job to choose how it ends. Nothing here runs for real.</p>
+<form id="mock" hidden><label for="reply"></label><div><input id="reply" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="0"><button>Set</button></div><div id="picks"></div><p id="mockhelp"></p></form>
 </section>
 <style>
 #query{padding:18px max(16px,2vw);border-top:2px solid var(--ink)}
@@ -57,7 +57,7 @@ main{display:grid;grid-template:"stage" "query" "edit"/minmax(0,1fr);border-top:
 #tries button{flex:none;border-width:1px;font:14px "JetBrains Mono",monospace}
 </style>
 <section id="query" aria-label="Ask">
-<label for="ask">Ask about the graph</label>
+<label for="ask">Ask about this moment</label>
 <div id="askrow"><input id="ask" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="clear">Clear</button></div>
 <p id="answer" role="status"></p>
 <div id="tries"></div>
@@ -85,9 +85,9 @@ h3{margin:24px 0 0;font-size:17px}
 #out{background:#000;color:#fff;padding:14px;font-size:13px;line-height:1.55;max-height:340px;overflow:auto;margin:10px 0 0}
 </style>
 <div class="low">
-<section><h2>Language</h2><dl id="ref"></dl></section>
+<section><h2>Language</h2><div id="ref"></div></section>
 <div><section><h2>What happened</h2><ol id="log"></ol></section>
-<section style="margin-top:32px"><h2>Export</h2><div class="tabs"><button data-k="mermaid" aria-pressed="true">Mermaid</button><button data-k="svg">Animated SVG</button><button data-k="extension">Extension</button><button data-k="alloy">Alloy</button><button id="copy">Copy</button></div><p id="about"></p><pre id="out" tabindex="0"></pre></section></div>
+<section style="margin-top:32px"><h2>Export</h2><div class="tabs"><button data-k="mermaid" aria-pressed="true">Mermaid</button><button data-k="svg">Animated SVG</button><button data-k="extension">Extension</button><button id="copy">Copy</button></div><p id="about"></p><pre id="out" tabindex="0"></pre></section></div>
 </div>
 <script src="graph.js"></script><script src="play.js"></script><script src="mermaid-run.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@13.0.0/dist/mermaid.min.js"></script>
@@ -95,67 +95,73 @@ h3{margin:24px 0 0;font-size:17px}
 {
 const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
 const EX = {
- "Fix a broken build": [`check_ci[status == broken] >> patch >> test >> review
+ "Fix a broken build": [`// Go round until the review passes, three tries at most
+!{check_ci test review} >> patch >> test >> review >> merge
+!{patch merge} >> tell_me
 
-// Go round again, at most three times in all
-{test[fail] review[verdict == reject]} >> patch
-patch[rounds] = 3
+patch { tries = 3 }
+test { tries = 3 }
+review { tries = 3 }`, ["!{check_ci test review}", ".patch", "patch:", ":merge"], { check_ci: "1", test: "1, 0", review: "1, 0" }],
+ "Give up after three tries": [`!{check_ci test} >> patch >> test >> merge
+!patch >> tell_me
 
-// Low-risk approvals merge. Anything else needs a person
-review[verdict == approve & risk < 4] >> merge
-{review fail} >> tell_me`, [".merge[!pass]", "{fail blocked}", "? & ?:", "review[verdict]"], { check_ci: '{"status": "broken"}', test: "fail, pass", review: '{"verdict": "reject"}, {"verdict": "approve", "risk": 2}' }],
- "Pick a path by answer": [`ticket >> sort
-sort[bug] >> fix
-sort[question] >> reply
-sort[{spam duplicate}] >> close
+patch { tries = 3 }
+test { tries = 3 }`, ["!patch", "merge", ".tell_me"], { check_ci: "1", test: "1" }],
+ "Retry with backoff": [`!fetch >> fetch >> load
+!load >> alert
 
-// Any other answer
-sort >> ask_a_person`, ["sort[bug]", "skipped", "sort.", ".close"], { sort: "bug" }],
- "Two votes out of three": [`build >> {ann bob cy}
-{ann bob cy}[approve] > 1 >> publish
-{ann bob cy}[reject] > 1 >> rework`, [".publish[approve]", "*.publish[approve]", ".? == .publish", "skipped"], { ann: "approve", bob: "reject", cy: "approve" }],
- "Numbers": [`build >> coverage
+// Waits 1m, then 2m, then 4m
+fetch {
+  run = "curl -f example.com/data"
+  tries = 4
+  backoff = exponential "1m"
+}`, ["fetch", "!fetch", "fetch:"], { fetch: "22, 22, 22, 0" }],
+ "Only with approval": [`build >> test >> deploy
+ask_ana
+!ask_ana >> tell_me
 
-// Low coverage opens a ticket, but doesn't stop the release
-coverage[< 80] >> ticket
-coverage[pass] >> release
+// Joins every line into deploy
+deploy { when = ask_ana }`, ["ask_ana", "{test ask_ana}", ".deploy"], {}],
+ "Pick a path from an exit code": [`// sort exits 10 for a bug, 11 for a question,
+// 12 for spam and 13 for a duplicate
+ticket >> sort
+sort[10] >> fix
+sort[11] >> reply
+sort[12] | sort[13] >> close`, ["sort[10]", "sort[12] | sort[13]", "sort.", ".close"], { sort: "10" }],
+ "Wait for all, or for any": [`build >> {lint test docs} >> release
+!{lint test docs} >> tell_me`, ["{lint test docs}", "!{lint test docs}", ".release"], { docs: "1" }],
+ "Two votes out of three": [`// Exit 0 is a yes, anything else a no
+build >> {ann bob cy} > 1 >> publish
+!{ann bob cy} > 1 >> rework
 
-coverage = 72`, ["?[< 80]", "?[!< 80]", "release", ":release"], {}],
- "Name a chain": [`// Use a chain as one piece. Prefixes keep names apart
-etl = etl_get >> etl_clean >> etl_load
-ml = ml_clean >> ml_train
-
-start >> etl >> ml >> report
-fail >> alert`, ["etl", "ml[!pass]", "etl - etl.", ":ml & etl"], {}],
- "Limit how many run": [`// Never more than two at once
-start >> {a b c d} >> finish
-{a b c d}[running] < 3
-
-d[owner] = ana`, ["running", "{running waiting} == 0", ".finish[!pass]", "?[owner == ana]"], {}],
+// Without this, one no would fail the run
+!{ann bob cy} >> note_objection`, ["{ann bob cy} > 1", "!{ann bob cy} > 1", ".publish"], { bob: "1" }],
+ "Warn without stopping": [`// coverage exits 3 when it's under 80%
+build >> coverage
+coverage | coverage[3] >> release
+coverage[3] >> ticket`, ["coverage[3]", "coverage", "coverage."], { coverage: "3" }],
  "Always clean up": [`create >> train >> score >> report
 
-// Clean up once both are over, whatever happened
-over = {pass fail skipped blocked}
-create >> remove
-*{train score}[over] >> remove`, ["{train score}[over]", "create & :remove", ".remove", "?. == 0"], { train: "fail" }],
- "Code dependencies": [`app >> {auth cart search}
-{auth cart} >> db
-search >> index >> db
-app >> db
-
-{auth cart}[owner] = ana
-{db index}[owner] = ben`, [":db[owner == ana]", "?. & ?.:", "app: & :db", "? & ?:"], {}],
+// Once, however it ends
+!{train score} | score >> remove`, ["!{train score} | score", ".remove", "create:"], { train: "1" }],
+ "A failure nobody handles": [`build >> {test lint}
+test >> deploy
+!test >> tell_me`, ["!lint", "!test", "lint:"], { lint: "1" }],
 };
-const REF = [["a >> b","b starts when a passes, unless a's answer took a conditional edge"],["a[pass] >> b","On every pass, whatever a answered"],["a[fail] >> b","When a fails"],["a[fail & reason == slow] >> b","When a fails, and its answer says why"],["a[approve] >> b","When a answers approve"],["a[< 80] >> b","When a answers a number under 80"],["a[score > 80]   a[x.y == z]","A field of a's JSON answer"],["a[done] >> b","The field is there, and isn't false or empty"],["a[x & y]   a[{x y}]   a[!x]","And, or, not"],["fail >> b","If anything fails"],["{a b}","A set of tasks"],["*{a b}[pass]","Are they all?"],["{a b c}[yes] > 1","How many"],["b[fail] >> a","If a was written first: go again from a"],["a[rounds] = 3","At most three times in all"],["a = \"command\"","What the runner should run. This page only pretends"],["a = pass   a = fail   a = word","Use this answer instead of running it"],["name = {a b}   name = a >> b","Name a set or a chain"],["{a b}[running] < 2","On its own line, a limit"],["x@last   x@12","The same question about the run before, or run 12. For the runner: this page keeps no history"],["a[backoff] = {exponential \"1m\"}","For the runner: wait 1m, 2m, 4m before going again. Also linear, or just \"5m\""],["a[owner] = ana","Any other value, for conditions, queries or the runner"],["a.   .a   a:   :a","Next, previous, everything after, everything before"],["a & b   a - b","In both; in a but not b"],["?","Which tasks make this true?"]];
-$("ref").innerHTML = REF.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join("");
+const REF = [["Lines"],["a >> b","When a passes, start b. Always"],["!a >> b","When a fails"],["{a b} >> c","When both have passed"],["a | b >> c","When either passes"],["!{a b} >> c","As soon as one of them fails"],["{!a !b} >> c","When both have failed"],["{a b c} > 1 >> d","When more than one has passed. Also >="],["!{a b c} > 1 >> d","When more than one has failed"],["a >> {b c}","Start both"],["a >> c\nb >> c","Each line works alone, so the first to pass starts c"],
+["How a job ended"],["a[0]   a[2]","Its exit code. 0 is a pass, anything else a fail"],["a[2] | a[3] >> b","Either code"],["a[risk < 4]   !a[why == slow]","A field of its JSON, if it printed any, when it passed or failed. Also == != <= > >= & | !"],
+["Settings"],["a { run = \"make a\" }","The command. This page only pretends"],["tries = 3","Three runs in all. 1 unless you set it"],["backoff = \"5m\"\nbackoff = linear \"1m\"\nbackoff = exponential \"1m\"","Wait before each new try. The first is always 5m, linear goes 1m, 2m, 3m and exponential 1m, 2m, 4m. Use ms, s, m, h or d. A second time caps it: exponential \"1m\" \"30m\""],["timeout = \"10m\"","The runner stops the job after that, with exit code 124"],["cron = \"0 6 * * *\"\nwatch = \"inbox/*.csv\"","With grpl serve: a run at each time, or for each new file"],["when = {b !c}","Must also hold before any line starts the job. With no lines in, it starts the job itself"],
+["How it runs"],["!test >> patch >> test","A job runs again only when a loop leads back to it. Any other line into a job that has run does nothing."],["exhausted","A loop came back but the tries were used up. The job fails, and so does the run. !a lines still start"],["never ran","No line started it. That isn't a failure"],["run failed","A job ran out of tries, or failed with no line reacting to it"],
+["Questions"],["test   !test   {a b}","Any left side, answered yes or no at this moment"],["a.   .a   a:   :a","Next, previous, everything after, everything before"]];
+$("ref").innerHTML = REF.map(([a, b]) => !b ? `</dl><h3>${esc(a)}</h3><dl>` : `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join("").replace("</dl>", "") + "</dl>";
 $("pick").innerHTML = Object.keys(EX).map(k => `<option>${esc(k)}</option>`).join("") + '<option value="" hidden>Your own</option>';
 
-let g, frames = [], at = 0, answers = {}, picked = "", playing = 0, kind = "mermaid", svg = null, svgText = "", turn = 0, extension = "";
+let stepping = false, g, past, frames = [], at = 0, answers = {}, picked = "", playing = 0, kind = "mermaid", svg = null, svgText = "", turn = 0, extension = "";
 function esc(s) { return String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt() + ";"); }
 
 // ---------- Mermaid 13 draws and animates; this page only moves its clock ----------
 // Frame k of the run is second k of the animation, so scrubbing is setCurrentTime.
-const chartText = () => { const f = frames.at(-1); return Graph.mermaid(g, { state: f.state, value: f.value, log: frames.flatMap(x => x.log) }); };
+const chartText = () => Graph.mermaid(g, past);
 const ready = (async () => { if (!window.mermaid) throw Error("Mermaid 13 couldn't load. Check your connection and reload."); mermaid.initialize({ startOnLoad: false }); await mermaid.registerPlugins([MermaidRun]); })();
 ready.catch(() => {});
 async function draw(auto) {
@@ -176,24 +182,24 @@ async function draw(auto) {
       const t = node(n); if (!t) continue;
       t.setAttribute("tabindex", 0); t.setAttribute("role", "button"); t.onclick = () => choose(n);
       t.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); t.onclick(); } };
-      if (answers[n]) { const r = t.querySelector("rect"), x = document.createElementNS(NS, "text"); x.setAttribute("class", "tag"); x.setAttribute("y", +r.getAttribute("y") + +r.getAttribute("height") + 5); x.textContent = answers[n].length > 13 ? answers[n].slice(0, 12) + "…" : answers[n]; t.append(x); }
+      if (answers[n]) { const r = t.querySelector("rect"), x = document.createElementNS(NS, "text"); x.setAttribute("class", "tag"); x.setAttribute("y", +r.getAttribute("y") + +r.getAttribute("height") + 13); x.textContent = answers[n].length > 13 ? answers[n].slice(0, 12) + "…" : answers[n]; t.append(x); }
     }
     auto ? play() : show();
   } catch (e) { if (mine === turn) { svg = null; const p = document.createElement("p"); p.textContent = e.message; box.replaceChildren(p); show(); } }
 }
 function choose(n) {
-  picked = n; $("mock").hidden = false; $("hint").hidden = true; $("mock").firstChild.textContent = `${n} answers`; $("reply").value = answers[n] || "";
-  $("picks").innerHTML = ["pass", "fail", ...Graph.choices(g, n)].map(w => `<button type="button">${esc(w)}</button>`).join(""); help();
+  picked = n; $("mock").hidden = false; $("hint").hidden = true; $("mock").firstChild.textContent = `How ${n} ends`; $("reply").value = answers[n] || "";
+  $("picks").innerHTML = [...new Set(["0", "1", ...Graph.choices(g, n)])].map(w => `<button type="button">${esc(w)}</button>`).join(""); help();
 }
-function help(bad) { $("mockhelp").className = bad ? "bad" : ""; $("mockhelp").textContent = bad || 'pass, fail, a word, a number or JSON. Use commas for one answer per round. A failure can say why: fail {"reason": "slow"}'; }
-function reply(text) { try { Play.read(text); } catch (e) { return help(e.message); } text.trim() ? answers[picked] = text.trim() : delete answers[picked]; $("reply").value = text; help(); restart(true); store(); }
+function help(bad) { $("mockhelp").className = bad ? "bad" : ""; $("mockhelp").textContent = bad || `An exit code: 0 passes, anything else fails. Commas give one per try${g.jobs.get(picked).tries > 1 ? ` (${picked} gets ${g.jobs.get(picked).tries})` : ""}. JSON can follow: 1 {"why": "slow"}`; }
+function reply(text) { try { Graph.read(text); } catch (e) { return help(e.message); } text.trim() ? answers[picked] = text.trim() : delete answers[picked]; $("reply").value = text; help(); restart(true); store(); }
 const node = n => svg?.querySelector(`.node[data-ast="n:${n}"], .node[data-ast="n:${n}_"]`);
 function show(live) {
   if (!g || !frames.length) return;
   const f = frames[at], q = ask(f);
   if (svg) {
     if (!live) svg.setCurrentTime(at + .97);
-    for (const n of g.tasks) { const t = node(n); t?.classList.toggle("dim", !!q && !q.includes(n)); t?.setAttribute("aria-label", `${n}, ${f.state[n]}${answers[n] ? ", answers " + answers[n] : ""}`); }
+    for (const n of g.tasks) { const t = node(n); t?.classList.toggle("dim", !!q && !q.includes(n)); t?.setAttribute("aria-label", `${n}, ${f.state[n]}${answers[n] ? ", set to " + answers[n] : ""}`); }
     for (const e of svg.querySelectorAll(".edge")) { const ends = e.dataset.ast.slice(2).split(">"); e.classList.toggle("dim", !!q && !ends.every(x => q.includes(x) || q.includes(x.slice(0, -1)))); }
   }
   $("note").textContent = f.note; $("note").className = f.bad ? "bad" : "";
@@ -203,24 +209,34 @@ function show(live) {
 }
 function ask(f) {
   const s = $("ask").value.trim(), a = $("answer"); a.className = "";
-  if (!s) { a.textContent = "Matching tasks light up, and the answer follows the run."; return null; }
+  if (!s) { a.textContent = "The jobs it's about light up, and the answer follows the run."; return null; }
   try {
-    const v = Graph.query(g, s, f);
-    if (typeof v === "boolean") { a.textContent = v ? "True" : "False"; return null; }
-    const said = n => { const x = v.shows[n].value; return x === undefined || !v.path.length && v.items.length > 3 ? n : `${n} (${typeof x === "string" ? x : JSON.stringify(x)})`; };
-    a.textContent = !v.items.length ? "None" : v.kind === "tasks" ? `${v.items.length} ${v.items.length === 1 ? "task" : "tasks"}: ${v.items.map(said).join(", ")}` : v.items.join(", ");
-    return v.kind === "tasks" ? v.items : null;
+    const v = Graph.query(g, s, f.ends);
+    const said = n => { const e = f.ends[n]; return `${n} ${f.state[n] === "waiting" ? "hasn't run" : f.state[n] === "running" ? "is running" : f.state[n] === "backoff" ? `is waiting ${f.wait[n]}` : f.state[n] + "ed"}${e?.code ? ` with exit ${e.code}` : ""}${e?.json ? " " + JSON.stringify(e.json) : ""}`; };
+    a.textContent = "yes" in v ? `${v.yes ? "Yes" : "No"}: ${v.jobs.map(said).join(", ")}` : v.jobs.length ? `${v.jobs.length} ${v.jobs.length === 1 ? "job" : "jobs"}: ${v.jobs.join(", ")}` : "None";
+    return v.jobs;
   } catch (e) { a.className = "bad"; a.textContent = e.message; return null; }
 }
-const ABOUT = { alloy: "Every possible run, for Alloy 6. If you've asked a question above, it checks whether that can ever be true.", mermaid: "The whole run. Mermaid 13 with the extension plays all of it; without the extension you still get the moving dots.", svg: "Save as run.svg. It plays anywhere an image can go.", extension: "Save as mermaid-run.js, then: await mermaid.registerPlugins([MermaidRun])" };
+const ABOUT = { mermaid: "The whole run. Mermaid 13 with the extension plays all of it; without the extension you still get the moving dots.", svg: "Save as run.svg. It plays anywhere an image can go.", extension: "Save as mermaid-run.js, then: await mermaid.registerPlugins([MermaidRun])" };
 async function out() {
   if (!extension && kind === "extension") try { extension = await (await fetch("mermaid-run.js")).text(); } catch { extension = ""; }
   let t = "";
-  try { t = kind === "mermaid" ? chartText() : kind === "svg" ? svgText : kind === "extension" ? extension || "Couldn't load the file." : Graph.alloy(g, $("answer").className ? "" : $("ask").value); } catch (e) { t = "Can't export this: " + e.message; }
+  try { t = kind === "mermaid" ? chartText() : kind === "svg" ? svgText : extension || "Couldn't load the file."; } catch (e) { t = "Can't export this: " + e.message; }
   $("out").textContent = t; $("about").textContent = ABOUT[kind];
   document.querySelectorAll("[data-k]").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === kind));
 }
-function stop() { cancelAnimationFrame(playing); playing = 0; svg?.pauseAnimations(); $("go").textContent = at === frames.length - 1 ? "Replay" : "Play"; }
+function stop() { cancelAnimationFrame(playing); playing = 0; stepping = false; svg?.pauseAnimations(); $("go").textContent = at === frames.length - 1 ? "Replay" : "Play"; }
+// Plays just the change into this step, then rests there.
+function glide() {
+  if (!svg || matchMedia("(prefers-reduced-motion:reduce)").matches) return show();
+  const mine = svg, end = at + .97;
+  svg.setCurrentTime(at); svg.unpauseAnimations(); show(true); stepping = true;
+  const tick = () => {
+    if (svg !== mine || svg.getCurrentTime() >= end) { stop(); return show(); }
+    playing = requestAnimationFrame(tick);
+  };
+  playing = requestAnimationFrame(tick);
+}
 function play() {
   if (!svg) return; stop(); if (at >= frames.length - 1) at = 0;
   svg.setCurrentTime(at); svg.unpauseAnimations(); $("go").textContent = "Pause"; show(true);
@@ -232,9 +248,9 @@ function play() {
   };
   playing = requestAnimationFrame(tick);
 }
-function restart(auto) { stop(); frames = Play.sim(g, Object.fromEntries(Object.entries(answers).filter(([n]) => g.tasks.includes(n)).map(([n, a]) => [n, Play.read(a)]))); at = 0; draw(auto).then(out); }
-const keep = () => ({ src: $("src").value, ask: $("ask").value, answers });
-const store = () => { try { localStorage.graphlang3 = JSON.stringify(keep()); } catch {} window.claude?.hot?.snapshot?.(keep); };
+function restart(auto) { stop(); ({ frames, run: past } = Play.sim(g, Object.fromEntries(Object.entries(answers).filter(([n]) => g.tasks.includes(n)).map(([n, a]) => [n, Graph.read(a)])))); at = 0; draw(auto).then(out); }
+const keep = () => ({ src: $("src").value, ask: $("ask").value, answers, v: 4 });
+const store = () => { try { localStorage.graphlang4 = JSON.stringify(keep()); } catch {} window.claude?.hot?.snapshot?.(keep); };
 function load(auto) {
   try {
     const n = Graph.load($("src").value); if (!n.tasks.length) throw Error("Add a line such as a >> b");
@@ -247,22 +263,29 @@ function example(k, auto) { const [s, qs, a] = EX[k]; $("pick").value = k; $("sr
 function chips(qs) { $("tries").innerHTML = qs.map(q => `<button>${esc(q)}</button>`).join(""); }
 
 $("pick").onchange = e => example(e.target.value, true);
-$("tries").onclick = e => { if (e.target.tagName === "BUTTON") { $("ask").value = e.target.textContent; show(!!playing); if (kind === "alloy") out(); } };
-$("ask").oninput = () => { show(!!playing); if (kind === "alloy") out(); window.claude?.hot?.snapshot?.(keep); };
+$("tries").onclick = e => { if (e.target.tagName === "BUTTON") { $("ask").value = e.target.textContent; show(!!playing); } };
+$("ask").oninput = () => { show(!!playing); window.claude?.hot?.snapshot?.(keep); };
 $("mock").onsubmit = e => { e.preventDefault(); reply($("reply").value); };
 $("picks").onclick = e => { if (e.target.tagName === "BUTTON") reply(e.target.textContent); };
-$("clear").onclick = () => { $("ask").value = ""; show(!!playing); if (kind === "alloy") out(); };
+$("clear").onclick = () => { $("ask").value = ""; show(!!playing); };
 let wait; $("src").oninput = () => { $("pick").value = ""; clearTimeout(wait); wait = setTimeout(load, 350); window.claude?.hot?.snapshot?.(keep); };
-$("go").onclick = () => playing ? (stop(), show()) : play();
-$("next").onclick = () => { stop(); if (at < frames.length - 1) at++; show(); stop(); };
+$("go").onclick = () => playing && !stepping ? (stop(), show()) : play();
+$("next").onclick = () => { if (at < frames.length - 1) at++; stop(); glide(); };
 $("back").onclick = () => { stop(); if (at) at--; show(); stop(); };
 $("at").oninput = e => { stop(); at = +e.target.value; show(); stop(); };
 document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { kind = b.dataset.k; out(); });
 $("copy").onclick = async () => { let ok = true; try { await navigator.clipboard.writeText($("out").textContent); } catch { ok = false; getSelection().selectAllChildren($("out")); } $("copy").textContent = ok ? "Copied" : "Selected"; setTimeout(() => $("copy").textContent = "Copy", 1500); };
 let width = 0; const ro = new ResizeObserver(() => { const w = $("chart").clientWidth; if (width && g && w !== width) { stop(); draw(); } width = w; });
 
+// Examples as they were before, so a saved one opens in its new form.
+const hash = t => [...t].reduce((x, c) => (x * 31 + c.charCodeAt()) % 4294967296, 0), OLD = new Set([1106632187, 1170087528, 2432522615, 1894863535, 272043788, 3915764416, 2807656984, 1537711764, 2475401288, 3725310029, 2738961275, 2744804017, 124292599, 3722889055, 2024299286, 1138095443]);
 function start(saved) {
-  if (!saved?.src) try { saved = JSON.parse(localStorage.graphlang3); } catch {}
+  if (saved?.v !== 4) try { saved = JSON.parse(localStorage.graphlang4); } catch {}
+  if (saved?.v !== 4 || OLD.has(hash(saved.src))) saved = null;     // older programs used another syntax
+  if (saved) try { Graph.load(saved.src); } catch {          // ( & ) was once a way to group jobs
+    const src = saved.src.replace(/\(([^()[\]\n]*)\)/g, (m, x) => `{${x.replace(/\s*&\s*/g, " ")}}`);
+    try { Graph.load(src); saved = { ...saved, src }; } catch {}
+  }
   const first = Object.keys(EX)[0], known = Object.keys(EX).find(k => EX[k][0] === saved?.src);
   if (saved?.src && !known) { chips(EX[first][1]); $("pick").value = ""; $("src").value = saved.src; $("ask").value = saved.ask || ""; answers = saved.answers || {}; load(true); if (!g) example(first, true); }
   else example(known || first, true);

@@ -1,30 +1,14 @@
 # To do
 
-## Decide: do we need Alloy at all?
+## Left out for now
 
-What we know so far, for `ci.graph`:
+- [ ] The Alloy export. It was written for the old language; it and the state walker are in git before `claude/simpler-language`
+- [ ] At most N running at once
+- [ ] Questions about other runs, such as `x@last`
 
-| | Alloy 6.2 | Walking every state ourselves |
-|---|---|---|
-| Time | about 76 seconds | under 1 second (792 states) |
-| Needs | Java and a 21 MB download | nothing |
-| Finds | the same answer | the same answer |
+## To decide
 
-The walker is the test stand-in, `test/alloy-model.cjs`. It isn't a command yet.
-
-- [ ] Choose one:
-  - Drop Alloy, and turn the walker into a real command
-  - Use the walker day to day, and keep the Alloy export as a second opinion
-  - Keep Alloy as the checker, and make it faster
-- [ ] Before choosing, see how the walker copes with a much bigger graph. States can multiply quickly
-
-## If Alloy stays
-
-- [ ] Fix the export: Alloy rejects 8 of 11 test graphs, because `next` is also a name of its own. `ci.graph` is fine
-- [ ] Don't let task names clash with Alloy's other built-in names, such as `add`, `max` and `zero`
-- [ ] Finish running Alloy from `grpl alloy`, with answers in plain words
-- [ ] Compare Alloy with the walker on every test graph
-- [ ] Find out where the 76 seconds go
+- [ ] `!a >> fallback` starts on a's first failure, even if a has tries left. Should there be a way to say "once a gives up"?
 
 ## Make it real
 
@@ -37,4 +21,3 @@ The walker is the test stand-in, `test/alloy-model.cjs`. It isn't a command yet.
 
 - [ ] Check that the exported Mermaid charts show properly on GitHub
 - [ ] Rename the playground page, which is still called "Graph language"
-- [ ] Update the README once Alloy is decided: it says the export has never been opened in Alloy
