@@ -34,7 +34,8 @@ export function cron(text: string): (t: Date) => boolean {
           b = m[2] ? +m[2] : m[1] === "*" || m[3] ? hi : a,
           by = +(m[3] || 1),
           out: number[] = [];
-        if (a < lo || b > hi || !by) throw Error(`"${p}" is out of range in cron "${text}"`);
+        if (a < lo || b > hi || a > b || !Number.isSafeInteger(by) || !by)
+          throw Error(`"${p}" is out of range in cron "${text}"`);
         for (let i = a; i <= b; i += by) out.push(i);
         return out;
       }),

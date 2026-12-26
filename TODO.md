@@ -4,11 +4,9 @@
 
 - [ ] The Alloy export. It was written for the old language; it and the state walker are in git before `claude/simpler-language`
 - [ ] At most N running at once
-- [ ] Questions about other runs, such as `x@last`
 
 - [ ] A named chain inside another, or over several lines
 - [ ] `timeout` on a named chain
-- [ ] Giving up early on some exit codes, instead of using every try
 
 ## To decide
 

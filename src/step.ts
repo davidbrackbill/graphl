@@ -8,7 +8,7 @@
 // - Lines about the whole graph hold once everything else is over.
 //
 // A graph, or a chain, ends with the first of these: a number other than 0 that a line reached, the code of the
-// first failure that no number covers, or 0. A number covers the failures that led to it.
+// first unhandled failure, or 0. A fired [code] catches that result. A number covers its entire path.
 import { pause } from "./time.ts";
 import type { Attempt, Frame, Graph, Progress, State } from "./types.ts";
 import { type Codes, holds } from "./when.ts";
@@ -29,6 +29,7 @@ export const states = (g: Graph, p: Progress) =>
     State
   >;
 export const codes = (g: Graph, p: Progress): Codes => ({
+  ...p.history,
   ...Object.fromEntries(
     g.tasks.flatMap((n) => (over(current(p, n)) ? [[n, current(p, n)!.code]] : [])),
   ),
@@ -47,9 +48,11 @@ export function took(a: Attempt): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** The code a set of attempts comes to, and the failures that no number covers. */
-function result(attempts: Attempt[], reached: Progress["reached"]) {
+/** The code a set of attempts comes to, and the failures still unhandled. */
+function result(attempts: Attempt[], reached: Progress["reached"], later: Attempt[] = []) {
   const covered = new Set(reached.flatMap((r) => r.from));
+  // A join with a final handler can still catch a job from the main phase.
+  for (const a of attempts.concat(later)) for (const id of a.catches ?? []) covered.add(id);
   const lost = attempts
     .filter((a) => a.state === "fail" && !covered.has(a.id))
     .sort((a, b) => a.order! - b.order!);
@@ -77,7 +80,7 @@ export function advance(
       .holds?.map((m) => current(p, m))
       .filter((a) => a) as Attempt[];
 
-  function begin(n: string, from: number[], k = 1) {
+  function begin(n: string, from: number[], k = 1, catches?: number[]) {
     const { tries, backoff, holds } = job(n);
     const wait = pause(backoff, k);
     const count = p.attempts.filter((a) => a.job === n).length + 1;
@@ -89,6 +92,7 @@ export function advance(
       state: wait ? "backoff" : "running",
       from,
     };
+    if (catches?.length) a.catches = catches;
     if (wait) a.wait = wait;
     p.attempts.push(a);
     p.now[n] = a.id;
@@ -109,7 +113,9 @@ export function advance(
     const how = [a.code ? `exit ${a.code}` : "", took(a)].filter(Boolean).join(", ");
     tell(a, how);
     f.log.push(`${a.job} ${a.state}${how && ": " + how}`);
-    if (a.state === "fail" && a.try < job(a.job).tries) begin(a.job, a.from, a.try + 1);
+    const { tries, retry } = job(a.job);
+    if (a.state === "fail" && a.try < tries && (!retry || retry.includes(a.code!)))
+      begin(a.job, a.from, a.try + 1, a.catches);
   }
 
   ended.forEach(end);
@@ -137,11 +143,19 @@ export function advance(
         return;
       const why = holds(l.when, now);
       if (!why) return;
-      const led = why.flatMap((n) => (n ? [current(p, n)!] : []));
+      const led = why.flatMap((n) => (n && !n.includes("@") ? [current(p, n)!] : []));
       const from = [...new Set(led.flatMap((a) => [a.id, ...a.from]))];
       for (const n of why) f.fired.push([n, l.to ?? String(l.end)]);
-      if (l.to) begin(l.to, from);
-      else p.reached.push({ line, end: l.end!, scope: l.scope, from });
+      if (l.to) {
+        // Only terms that actually fired can catch. Keep the original codes for other edges.
+        const catches: number[] = [];
+        for (const t of l.when.terms) {
+          if (t.not || !now[t.job] || !why.includes(t.job) || t.job.includes("@")) continue;
+          if (t.job) catches.push(current(p, t.job)!.id);
+          else p.over!.caught = true;
+        }
+        begin(l.to, from, 1, catches);
+      } else p.reached.push({ line, end: l.end!, scope: l.scope, from });
       more = true;
     });
     if (more) continue;
@@ -178,20 +192,22 @@ const top = (g: Graph, p: Progress, from = 0, to = Infinity) =>
   p.attempts.filter(
     (a) => a.id >= from && a.id < to && p.now[a.job] === a.id && !g.jobs.get(a.job)?.scope,
   );
-const main = (g: Graph, p: Progress) =>
+const main = (g: Graph, p: Progress, later?: Attempt[]) =>
   result(
     top(g, p, 0, p.over?.attempts),
     p.reached.slice(0, p.over?.reached).filter((r) => !r.scope),
+    later,
   );
 
 /** How a finished run went: its code, the failures behind it, and the number that set it, if one did. */
 export function verdict(g: Graph, p: Progress) {
-  const first = main(g, p);
-  const late = p.reached.slice(p.over?.reached ?? 0).filter((r) => !r.scope);
-  const second = result(top(g, p, p.over?.attempts), late);
-  const code = late.length ? second.code : first.code || second.code;
-  const lost = late.length || !first.code ? second.lost : first.lost;
-  const set = [...late, ...p.reached].find((r) => !r.scope && r.end === code && r.end);
+  const handlers = p.over ? top(g, p, p.over.attempts) : [];
+  const first = main(g, p, handlers);
+  const late = p.over ? p.reached.slice(p.over.reached).filter((r) => !r.scope) : [];
+  const second = result(handlers, late);
+  const useMain = first.code && !p.over?.caught && !late.length;
+  const { code, lost } = useMain ? first : second;
+  const set = (useMain ? p.reached : late).find((r) => !r.scope && r.end === code && r.end);
   const never = g.tasks.filter((n) => !p.attempts.some((a) => a.job === n));
   return { code, lost: lost.map((a) => a.job), set: set && g.lines[set.line], never };
 }

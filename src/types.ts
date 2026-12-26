@@ -29,8 +29,7 @@ export interface Job {
   run?: string;
   timeout?: string;
   backoff?: Backoff;
-  cron?: string;
-  watch?: string;
+  retry?: number[];
   /** The named chain this job is in. */
   scope: string;
   /** For a named chain, the jobs in it. */
@@ -41,7 +40,13 @@ export interface Edge {
   b: string;
   label: string;
 }
+export interface Settings extends Partial<Pick<Job, "tries" | "retry" | "backoff" | "timeout">> {
+  cron?: string;
+  watch?: string;
+}
 export interface Graph {
+  settings: Settings;
+  history: string[];
   /** Jobs and named chains, in the order they're written. */
   tasks: string[];
   jobs: Map<string, Job>;
@@ -66,6 +71,8 @@ export interface Attempt {
   code?: number;
   /** Every attempt that led to this one, however far back. */
   from: number[];
+  /** Direct failures explicitly matched by the edge that started this job. */
+  catches?: number[];
   /** Its place in the order things ended. */
   order?: number;
   /** How long it waits before starting, such as "2m", and when that's over. */
@@ -84,12 +91,14 @@ export interface Frame {
 }
 /** Where a run is. Plain JSON, so it can be saved and picked up again. */
 export interface Progress {
+  /** Fixed at run creation, including across resume and again. */
+  history?: Record<string, number | undefined>;
   attempts: Attempt[];
   /** The attempt that counts for each job. */
   now: Record<string, number>;
   /** Lines that ended their graph or chain with a number, and the attempts that led there. */
   reached: { line: number; end: number; scope: string; from: number[] }[];
   /** Set once everything but lines about the whole graph is done: its code, and where that part ended. */
-  over?: { code: number; attempts: number; reached: number };
+  over?: { code: number; attempts: number; reached: number; caught?: boolean };
   frames: Frame[];
 }

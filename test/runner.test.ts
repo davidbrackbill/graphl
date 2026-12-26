@@ -68,7 +68,7 @@ const ENDS: Record<string, [number, string, string, number]> = {
   reviewer_crashes: [3, "", "pass", 1],
   merge_conflict: [1, "fail", "pass", 1],
   gh_down: [0, "", "pass", 2],
-  patch_hangs: [3, "", "pass", 1],
+  patch_hangs: [3, "", "pass", 124],
 };
 const tries = (r: any, n: string) => r.progress.attempts.filter((a: any) => a.job === n);
 const ended = (r: any, n: string) => tries(r, n).at(-1)?.state ?? "";
@@ -129,10 +129,11 @@ test("part of a run can be run again", async () => {
 test("a killed runner leaves nothing behind after a resume", async () => {
   put(
     "k.graph",
-    'w = a >> b\nw >> c\na { run = "echo start >> k.txt; sleep 2; echo end >> k.txt" }',
+    'w = a >> b\nw >> c\nb = "true"\nc = "true"\na { run = "echo start >> k.txt; sleep 2; echo end >> k.txt" }',
   );
   const p = spawn(["run", "k.graph", "--quiet"]);
   await until(() => read("k.txt").includes("start"));
+  expect(last("k").pids.a.pid).toBeGreaterThan(0);
   p.kill("SIGKILL");
   await p.exited;
   expect((await go(["resume", "k.graph"])).out).toContain("Stopped a, left over");
@@ -142,7 +143,10 @@ test("a killed runner leaves nothing behind after a resume", async () => {
 }, 20000);
 
 test("Ctrl-C stops the jobs, and the run can be resumed", async () => {
-  put("s.graph", 'a >> b\na { run = "echo start >> s.txt; sleep 1; echo end >> s.txt" }');
+  put(
+    "s.graph",
+    'a >> b\nb = "true"\na { run = "echo start >> s.txt; sleep 1; echo end >> s.txt" }',
+  );
   const p = spawn(["run", "s.graph", "--quiet"]);
   await until(() => read("s.txt").includes("start"));
   p.kill("SIGINT");
@@ -156,7 +160,7 @@ test("Ctrl-C stops the jobs, and the run can be resumed", async () => {
 test("jobs run side by side, and one that ends early moves on alone", async () => {
   put(
     "p.graph",
-    'a >> x\n{a b} >> y\na { run = "sleep 0.2" }\nb { run = "sleep 1" }\nx { run = "sleep 0.1" }',
+    'a >> x\n{a b} >> y\ny = "true"\na { run = "sleep 0.2" }\nb { run = "sleep 1" }\nx { run = "sleep 0.1" }',
   );
   await go(["run", "p.graph"]);
   const r = last("p");
@@ -179,7 +183,7 @@ test("backoff really waits, for a job and for a chain", async () => {
   expect(r.code).toBe(7);
   put(
     "c.graph",
-    'w = a >> b\nw { tries = 2 backoff = "0.3s" }\nb { run = "exit $((2 - CHAIN_TRY))" }',
+    'w = a >> b\na = "true"\nw { tries = 2 backoff = "0.3s" }\nb { run = "exit $((2 - CHAIN_TRY))" }',
   );
   expect((await go(["run", "c.graph"])).code).toBe(0);
   const [first, second] = [tries(last("c"), "b")[0], tries(last("c"), "a")[1]];
@@ -189,7 +193,7 @@ test("backoff really waits, for a job and for a chain", async () => {
 test("what a job gets, says and leaves", async () => {
   put(
     "w.graph",
-    `a {\n  run = "echo try $TRY of $TRIES for $RUN_FOR in $JOB; echo oops >&2; exit $((2 - TRY))"\n  tries = 2\n}\nk { run = "kill -9 $$" }\nk[137] >> c >> 0`,
+    `a {\n  run = "echo try $TRY of $TRIES for $RUN_FOR in $JOB; echo oops >&2; exit $((2 - TRY))"\n  tries = 2\n}\nk { run = "kill -9 $$" }\nk[137] >> c >> 0\nc = "true"`,
   );
   expect((await go(["run", "w.graph", "--for", "me"])).code).toBe(0);
   const r = last("w");
@@ -212,11 +216,11 @@ test("a graph can be a job in another graph", async () => {
   const grpl = bin.join(" ");
   put(
     "child.graph",
-    '!deploy >> rollback >> 3\ndeploy { run = "sleep 3; echo late >> late.txt; exit 1" }',
+    '!deploy >> rollback >> 3\nrollback = "true"\ndeploy { run = "sleep 3; echo late >> late.txt; exit 1" }',
   );
   put(
     "parent.graph",
-    `release { run = "${grpl} run child.graph --quiet --set deploy=1" }\nrelease[3] >> ticket >> 0`,
+    `release { run = "${grpl} run child.graph --quiet --set deploy=1" }\nrelease[3] >> ticket >> 0\nticket = "true"`,
   );
   expect((await go(["run", "parent.graph"])).code).toBe(0);
   expect(ended(last("parent"), "ticket")).toBe("pass");
@@ -268,7 +272,7 @@ test("the daemon starts, resumes and shows runs, and can be restarted mid-run", 
   mkdirSync(join(dir, "d/inbox"), { recursive: true });
   put(
     "d/w.graph",
-    'read >> store\nread {\n  run = "sleep 1.5; cat \\"$RUN_FOR\\""\n  watch = "inbox/*.csv"\n}',
+    '{ watch = "inbox/*.csv" }\nread >> store\nstore = "true"\nread {\n  run = "sleep 1.5; cat \\"$RUN_FOR\\""\n}',
   );
   put("d/broken.graph", "a >>");
   put("d/inbox/one.csv", "7\n");
@@ -300,6 +304,7 @@ test("the daemon starts, resumes and shows runs, and can be restarted mid-run", 
   d = spawn(["serve", "d", "--port", port]);
   await until(() => w()[0]?.done === "pass");
   expect(w().length).toBe(1);
+  put("d/inbox/one.csv", "changed under the same filename");
   put("d/inbox/two.csv", "8\n");
   put("d/inbox/z.csv", "9\n");
   await until(() => w().length === 3 && w().every((r) => r.done === "pass"), 15000);
@@ -319,3 +324,82 @@ test("the daemon starts, resumes and shows runs, and can be restarted mid-run", 
     (await fetch(`http://127.0.0.1:${port}/`, { headers: { host: "evil.example" } })).status,
   ).toBe(403);
 }, 40000);
+
+test("check and run compile before making files or running any job", async () => {
+  put("typo.graph", 'check >> publish\ncheck = "exit 1"\npublsih = "touch published"');
+  for (const verb of ["check", "run"]) {
+    const r = await go([verb, "typo.graph"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("publish has no command");
+  }
+  put("typo.graph", 'publish = "touch published"');
+  expect((await go(["check", "typo.graph"])).code).toBe(0);
+  expect(existsSync(join(dir, "published"))).toBe(false);
+  expect(existsSync(join(dir, "runs/typo"))).toBe(false);
+});
+
+test("historical predicates are read-only and fixed at run creation", async () => {
+  put(
+    "compare.graph",
+    '{ tries = 2 retry = [7] }\n{!test@ test} >> recovered\ntest = "true"\nrecovered = "echo fixed"',
+  );
+  const run = (key: string, codes: string) =>
+    go(["run", "compare.graph", "--for", key, "--set", "test=" + codes]);
+  const ask = (q: string, ...args: string[]) => go(["ask", "compare.graph", q, ...args]);
+  expect((await run("one", "3,0")).code).toBe(3);
+  expect(tries(last("compare"), "test")).toHaveLength(1);
+  expect(tries(last("compare"), "recovered")).toHaveLength(0);
+  expect((await ask("!test@prev")).code).toBe(1);
+  const second = await run("two", "7,0");
+  expect(second.code).toBe(0);
+  expect(second.err).not.toContain("No picture");
+  expect(tries(last("compare"), "test")).toHaveLength(2);
+  expect(tries(last("compare"), "recovered")).toHaveLength(1);
+  expect((await ask("{!test@prev test@last}")).code).toBe(0);
+  expect((await ask("test@1[3]")).out).toContain("run 1");
+  expect((await ask("test[3]@last", "--for", "one")).code).toBe(0);
+  expect((await ask("!@1")).code).toBe(0);
+  expect((await ask("@last")).code).toBe(0);
+  expect((await ask("@")).code).toBe(0);
+  expect((await ask("{!test@prev test@}")).code).toBe(0);
+  expect((await ask("test[3]@", "--for", "one")).code).toBe(0);
+  expect((await ask("!@", "--for", "one")).code).toBe(0);
+  expect((await ask("recovered[]@")).code).toBe(0);
+  expect((await ask("recovered@1[]")).code).toBe(1);
+  expect((await ask("test@yesterday")).code).toBe(2);
+  expect((await go(["again", "compare.graph", "test"])).code).toBe(0);
+  expect(tries(last("compare"), "recovered")).toHaveLength(2);
+}, 20000);
+
+test("again keeps simulations and refuses a changed graph", async () => {
+  put("plan.graph", 'a >> b\na = "true"\nb = "touch posted"');
+  await go(["run", "plan.graph", "--set", "b=0"]);
+  expect((await go(["again", "plan.graph", "a"])).code).toBe(0);
+  expect(existsSync(join(dir, "posted"))).toBe(false);
+  put("plan.graph", 'a >> approve >> b\na = "true"\napprove = "false"\nb = "touch posted"');
+  expect((await go(["again", "plan.graph", "a"])).err).toContain("Graph changed");
+});
+
+test("questions see the final verdict and parallel retries hide temporary failures", async () => {
+  put(
+    "final.graph",
+    'a = "true"\nb { run = "false" tries = 2 }\n!b >> alert\nalert = "true"\n[] >> clean\nclean = "exit 7"',
+  );
+  expect((await go(["run", "final.graph", "--set", "a=0", "--set", "b=1,0"])).code).toBe(7);
+  expect(tries(last("final"), "alert")).toHaveLength(0);
+  expect((await go(["ask", "final.graph", "!"])).code).toBe(0);
+  expect((await go(["again", "final.graph", "!", "--set", "clean=0"])).code).toBe(0);
+});
+
+test("again retries the failed handler, not the caught detector", async () => {
+  put("catch.graph", 'detect[1] >> check\ndetect = "exit 1"\ncheck = "exit 7"');
+  const goCatch = (...args: string[]) => go([args[0], "catch.graph", ...args.slice(1)]);
+  expect((await goCatch("run")).code).toBe(7);
+  expect((await goCatch("ask", "detect[1]@")).code).toBe(0);
+  expect((await goCatch("ask", "[7]@")).code).toBe(0);
+  expect((await goCatch("again", "!", "--set", "check=0")).code).toBe(0);
+  expect(tries(last("catch"), "detect")).toHaveLength(1);
+  expect(tries(last("catch"), "check")).toHaveLength(2);
+  expect((await goCatch("ask", "detect[1]@")).code).toBe(0);
+  expect((await goCatch("ask", "!@")).code).toBe(1);
+}, 15000);

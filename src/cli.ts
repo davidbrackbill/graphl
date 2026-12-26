@@ -3,10 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { picture, text } from "./chart.ts";
 import { serve } from "./daemon.ts";
-import { type Run, create, going, minute, past } from "./history.ts";
+import { type Run, create, going, historyReader, minute, past } from "./history.ts";
 import {
   type Graph,
   codes,
+  current,
   forget,
   load,
   query,
@@ -19,12 +20,14 @@ import {
 } from "./index.ts";
 import { execute, recover } from "./run.ts";
 
-const HELP = `grpl run ci.graph                       run it now
+const HELP = `grpl check ci.graph                     validate without starting a run
+grpl run ci.graph                       run it now
   --for 2026-12-20                      what the run is for (today, if you don't say)
   --set test=1,0                        end a job this way instead of running it, one code per run, with no waiting
 grpl resume ci.graph                    carry on a run that was cut short or stopped
 grpl again ci.graph '!'                 run whatever failed again, and all that follows. Or name a job
 grpl ask ci.graph '!test'               yes or no: any left side of a line, or a. .a a: :a for the jobs around one
+grpl ask ci.graph '{!test@prev test@}' @ means last completed run, @prev the one before it, @3 run 3
 grpl chart ci.graph                     print a run's Mermaid chart: what happened in each job
   --replay                              the run played back instead
 grpl history ci.graph
@@ -62,18 +65,23 @@ function mocks(g: Graph) {
   return out;
 }
 const line = (a: Parameters<typeof told>[0]) => told(a).filter(Boolean).join(": ");
-const find = (): Run => {
+function selected() {
   const f = flags.for?.[0];
-  return (
-    past(file)
-      .filter((r) => !f || r.for === f)
-      .at(-1) || die(f ? `There's no run for ${f}` : "There are no runs yet")
-  );
-};
+  const runs = past(file).filter((r) => f === undefined || r.for === f);
+  const run = runs.at(-1) ?? die(f ? "There's no run for " + f : "There are no runs yet");
+  return { run, runs };
+}
+
+function answers(g: Graph, r: Run) {
+  const result = codes(g, r.progress);
+  // Handlers see the main result. Questions about a finished run see its final result.
+  result[""] = r.done === "pass" || r.done === "fail" ? r.code : undefined;
+  return result;
+}
 
 async function carry(g: Graph, run: Run) {
   await execute(g, file, run, {
-    mocks: mocks(g),
+    mocks: run.mocks,
     print: flags.quiet ? undefined : (line) => console.log(line),
   });
   for (const [name, replay] of [
@@ -104,17 +112,28 @@ if (!command || command === "help" || command === "--help") {
 }
 if (command === "serve") serve(file || ".", +(flags.port?.[0] || 4321));
 else {
-  if (!["run", "resume", "again", "ask", "chart", "history"].includes(command))
+  if (!["check", "run", "resume", "again", "ask", "chart", "history"].includes(command))
     die(`There's no command "${command}"\n\n${HELP}`);
   if (!file) die(`Which graph? For example: grpl ${command} ci.graph`);
-  let g!: Graph;
+  let g!: Graph, sourceHash!: string;
   try {
-    g = load(readFileSync(file, "utf8"));
+    const source = readFileSync(file, "utf8");
+    g = load(source);
+    sourceHash = new Bun.CryptoHasher("sha256").update(source).digest("hex");
   } catch (e) {
     die((e as Error).message);
   }
-  if (!g.tasks.length) die(`${file} has no jobs`);
-  if (command === "run") await carry(g, create(file, flags.for?.[0]));
+  if (command === "check" || command === "run") {
+    const plan = mocks(g);
+    if (command === "check") {
+      console.log(file + " OK (" + g.tasks.length + " jobs)");
+      process.exit(0);
+    }
+    const r = create(file, flags.for?.[0], g.history);
+    r.sourceHash = sourceHash;
+    r.mocks = plan;
+    await carry(g, r);
+  }
   if (command === "history")
     for (const r of past(file))
       console.log(
@@ -125,38 +144,54 @@ else {
           .map((x) => x.join(" "))
           .join(", ")}`.trimEnd(),
       );
-  if (command === "chart") console.log(text(g, find(), !!flags.replay));
+  if (command === "chart") console.log(text(g, selected().run, !!flags.replay));
   if (command === "ask") {
-    const r = find(),
-      e = codes(g, r.progress);
+    const { run: r, runs } = selected();
+    const e = answers(g, r);
+    const readHistory = historyReader(runs);
     let v!: ReturnType<typeof query>;
     try {
-      v = query(g, ask, e);
+      v = query(g, ask, e, (ref) => readHistory(ref).code);
     } catch (x) {
       die((x as Error).message);
     }
     if (v.yes !== undefined) console.log(v.yes ? "yes" : "no");
     const wide = Math.max(0, ...v.jobs.map((n) => n.length)) + 2;
     for (const n of v.jobs) {
+      if (n.includes("@")) {
+        const { run, attempt, code } = readHistory(n);
+        const status = !run
+          ? "no completed run"
+          : n.startsWith("@")
+            ? "exit " + code
+            : attempt
+              ? line(attempt)
+              : "never ran";
+        console.log("  " + n.padEnd(wide) + (run ? "run " + run.n + "  " : "") + status);
+        continue;
+      }
       if (!n)
         console.log(
           `  the graph${e[""] === undefined ? " isn't over" : `: ${summary(verdict(g, r.progress))}`}`,
         );
       if (!n) continue;
-      const a = tries(r.progress, n).at(-1);
+      const a = current(r.progress, n);
       console.log(`  ${n.padEnd(wide)}${a ? line(a) : "never ran"}`);
     }
     if (v.yes === undefined && !v.jobs.length) console.log("none");
     process.exit((v.yes ?? v.jobs.length) ? 0 : 1);
   }
   if (command === "resume" || command === "again") {
-    const r = find(),
+    const r = selected().run,
       p = r.progress;
     if (going(r)) die("That run is still going");
+    if (r.sourceHash !== sourceHash)
+      die("Graph changed or saved without a source hash. Start a new run");
+    r.mocks = { ...r.mocks, ...mocks(g) };
     let picked: string[] = [];
     if (command === "again") {
       try {
-        const v = query(g, ask, codes(g, p));
+        const v = query(g, ask, answers(g, r));
         picked = g.jobs.has(ask.trim()) ? v.jobs : (v.because ?? v.jobs);
         if (picked.includes("")) {
           const failed = Object.entries(states(g, p)).filter(
