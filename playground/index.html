@@ -6,7 +6,7 @@
     <title>Graph language</title>
     <meta
       name="claude:search"
-      content="A playground for a small language that describes job graphs. Type a few lines, watch the graph run step by step, tap a job to choose how it ends, ask questions about the graph, and export it to Mermaid. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow simulator."
+      content="A playground for a small language that describes job graphs. Type a few lines, give jobs JavaScript functions and run the graph for real in the page, or tap a job to pretend how it ends. Watch it step by step, ask questions about it, and export it to Mermaid. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow runner."
     />
     <link
       rel="stylesheet"
@@ -181,10 +181,64 @@
         max-width: 760px;
         margin: auto;
       }
-      #go {
+      #go,
+      #launch {
         background: var(--run);
         color: #000;
         min-width: 92px;
+      }
+      #launch:not([hidden]) + #go {
+        background: var(--bg);
+        color: var(--ink);
+      }
+      @media (max-width: 600px) {
+        #play {
+          flex-wrap: wrap;
+        }
+        #play button {
+          flex: 1;
+        }
+        #play #at {
+          flex: 1 0 100%;
+          order: 1;
+        }
+      }
+      #printed {
+        padding: 0 16px 18px;
+        max-width: 760px;
+        margin: auto;
+      }
+      #printed > div {
+        display: flex;
+        min-height: 44px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      #lines {
+        list-style: none;
+        margin: 0;
+        padding: 10px 14px;
+        background: #000;
+        color: #fff;
+        font:
+          14px/1.6 "JetBrains Mono",
+          monospace;
+        min-height: 92px;
+        max-height: 260px;
+        overflow-y: auto;
+      }
+      #lines li {
+        display: grid;
+        grid-template-columns: minmax(5em, auto) 1fr;
+        gap: 14px;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+      }
+      #lines li span:first-child {
+        color: #adadad;
+      }
+      #lines .bad {
+        color: #ff8a7a;
       }
       #at {
         flex: 1;
@@ -258,7 +312,8 @@
         <div id="chart"><p>Loading Mermaid 13…</p></div>
         <p id="note" role="status"></p>
         <div id="play">
-          <button id="go">Play</button><button id="back" aria-label="Step back">Back</button
+          <button id="launch" hidden>Run</button><button id="go">Play</button
+          ><button id="back" aria-label="Step back">Back</button
           ><input id="at" type="range" min="0" value="0" aria-label="Position in the run" /><button
             id="next"
             aria-label="Step forward"
@@ -266,7 +321,11 @@
             Step
           </button>
         </div>
-        <p class="hint" id="hint">Tap a job to choose how it ends. Nothing here runs for real.</p>
+        <p class="hint" id="hint"></p>
+        <div id="printed" hidden>
+          <div><b id="whose"></b><button id="everyone" hidden>Show all</button></div>
+          <ol id="lines" tabindex="0" aria-label="What the jobs printed"></ol>
+        </div>
         <form id="mock" hidden>
           <label for="reply"></label>
           <div>
@@ -351,11 +410,24 @@
           flex-direction: column;
           border-top: 2px solid var(--ink);
         }
-        #edit label {
-          padding: 14px 16px 0;
-          font-weight: 600;
+        #files {
+          margin: 0;
+          padding: 12px 16px 4px;
         }
-        #src {
+        #files button {
+          background: #000;
+          color: #fff;
+          border-color: #fff;
+        }
+        #files [aria-pressed="true"] {
+          background: #fff;
+          color: #000;
+        }
+        #edit [hidden] {
+          display: none;
+        }
+        #src,
+        #code {
           flex: 1;
           width: 100%;
           min-height: 270px;
@@ -371,7 +443,8 @@
           caret-color: var(--run);
           border-radius: 0;
         }
-        #src:focus {
+        #src:focus,
+        #code:focus {
           outline: none;
           box-shadow: inset 4px 0 0 var(--run);
         }
@@ -398,8 +471,26 @@
         }
       </style>
       <section id="edit" aria-label="Program">
-        <label for="src">Program</label
-        ><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <div class="tabs" id="files">
+          <button data-f="src" aria-pressed="true">Graph</button>
+          <button data-f="code" aria-pressed="false">Code</button>
+        </div>
+        <textarea
+          id="src"
+          aria-label="Graph"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+        ></textarea>
+        <textarea
+          id="code"
+          aria-label="Code"
+          hidden
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          placeholder="// A job runs the function with its name&#10;function build() {&#10;  return 42;&#10;}"
+        ></textarea>
         <p id="err" role="alert"></p>
       </section>
     </main>
@@ -515,6 +606,120 @@
         const $ = (id) => document.getElementById(id),
           NS = "http://www.w3.org/2000/svg";
         const EX = {
+          "Live: open issues": [
+            `// This one runs for real. See the Code tab, then press Run
+load >> clean >> report
+!load >> use_sample >> report
+use_sample >> 0
+
+load {
+  tries = 2
+  backoff = "1s"
+  timeout = "8s"
+}`,
+            ["!load", "report", "[]"],
+            {},
+            `// A job runs the function with its name. It gets what earlier jobs returned
+async function load() {
+  const r = await fetch("https://api.github.com/repos/oven-sh/bun/issues?per_page=50");
+  if (!r.ok) exit(3);
+  return r.json();
+}
+
+// If GitHub can't be reached
+function use_sample({ load }) {
+  console.log("Using a sample, because: " + load.error);
+  return [{ title: "Crash on start", comments: 9 }, { title: "Typo in docs", comments: 1 }];
+}
+
+function clean({ load }) {
+  const issues = load.filter((x) => !x.pull_request);
+  console.log(issues.length + " of " + load.length + " are issues");
+  return issues.map(({ title, comments }) => ({ title, comments }));
+}
+
+function report({ clean, use_sample }) {
+  const top = (clean || use_sample).sort((a, b) => b.comments - a.comments);
+  for (const x of top.slice(0, 5)) console.log(x.comments + "  " + x.title);
+}
+`,
+          ],
+          "Live: guess until right": [
+            `// The chain starts again from the top whenever check fails
+game = guess >> check
+game >> celebrate
+
+game { tries = 10 }`,
+            ["game", "!game", "celebrate"],
+            {},
+            `// Results from the last try are still there on the next one
+function guess({ check, guess }) {
+  if (!guess) return { low: 1, high: 100, n: 50 };
+  const low = check.code === 2 ? guess.n + 1 : guess.low;
+  const high = check.code === 3 ? guess.n - 1 : guess.high;
+  return { low, high, n: Math.floor((low + high) / 2) };
+}
+
+const secret = 37;
+
+async function check({ guess }, { chainTry }) {
+  await new Promise((done) => setTimeout(done, 400));
+  console.log("Guess " + chainTry + ": " + guess.n);
+  if (guess.n < secret) exit(2); // too low
+  if (guess.n > secret) exit(3); // too high
+}
+
+function celebrate({ guess }) {
+  return "It was " + guess.n;
+}
+`,
+          ],
+          "Live: side by side": [
+            `// Each job has a worker of its own, so they really run at once
+split >> {low mid high} >> add
+split >> stuck
+stuck[124] >> gave_up >> 0
+
+stuck { timeout = "2s" }`,
+            ["{low mid high}", "stuck[124]", "add"],
+            {},
+            `function split() {
+  return { low: [0, 2e6], mid: [2e6, 4e6], high: [4e6, 6e6] };
+}
+
+function primes([from, to]) {
+  let found = 0;
+  for (let n = Math.max(2, from); n < to; n++) {
+    let d = 2;
+    while (d * d <= n && n % d) d++;
+    if (d * d > n) found++;
+  }
+  return found;
+}
+
+function low({ split }) {
+  return primes(split.low);
+}
+function mid({ split }) {
+  return primes(split.mid);
+}
+function high({ split }) {
+  return primes(split.high);
+}
+
+function add({ low, mid, high }) {
+  return low + mid + high + " primes under 6 million";
+}
+
+// Never ends, so its timeout stops it. The page keeps working
+function stuck() {
+  while (true);
+}
+function gave_up({ stuck }) {
+  console.log("stuck: " + stuck.error);
+}
+`,
+          ],
           "Fix a broken build": [
             `// A name makes several jobs into one, so they can be tried again together
 fix = patch >> test >> review
@@ -637,8 +842,15 @@ test >> deploy
           ["Names"],
           ["work = a >> b", "A job made of jobs. Outside it, use only its name"],
           ["work { tries = 3 }", "If anything in it fails, start again from the top"],
+          ["Code"],
+          [
+            "function a({ b }, run) {\n  return b + 1;\n}",
+            "Job a runs this. It gets what earlier jobs returned, by name, or { code, error } if they failed. run has try and chainTry",
+          ],
+          ["return   throw   exit(3)", "Passes; fails with 1; ends with 3"],
+          ['import x from\n  "https://esm.sh/x"', "Libraries work too, at the top of the code"],
           ["Settings"],
-          ['a = "make a"', "The command. This page only pretends"],
+          ['a = "make a"', "The command. This page can't run it, so it pretends"],
           ["tries = 3", "Three goes in all. 1 unless you set it"],
           [
             'backoff = "5m"\nbackoff = linear "1m"\nbackoff = exponential "1m"',
@@ -669,6 +881,9 @@ test >> deploy
             .join("") + '<option value="" hidden>Your own</option>';
 
         let stepping = false,
+          running = null,
+          printed = [],
+          only = "",
           g,
           past,
           frames = [],
@@ -695,6 +910,7 @@ test >> deploy
           await mermaid.registerPlugins([MermaidRun]);
         })();
         ready.catch(() => {});
+        // auto: true plays it, "last" plays just the latest change.
         async function draw(auto) {
           const mine = ++turn,
             box = $("chart");
@@ -739,7 +955,7 @@ test >> deploy
                 t.append(x);
               }
             }
-            auto ? play() : show();
+            auto === "last" ? glide() : auto ? play() : show();
           } catch (e) {
             if (mine === turn) {
               svg = null;
@@ -750,10 +966,87 @@ test >> deploy
             }
           }
         }
+        // The jobs with a function of their own.
+        const mine = () => (g ? Play.real(g, $("code").value) : []);
+        function hint() {
+          const real = mine(),
+            rest = g.tasks.filter((n) => !real.includes(n) && !g.jobs.get(n).holds);
+          $("launch").hidden = $("printed").hidden = !real.length;
+          $("hint").textContent = !real.length
+            ? "Tap a job to choose how it ends. Nothing runs for real until you give a job some code."
+            : `Runs your code: ${real.join(", ")}.${rest.length ? ` Pretends: ${rest.join(", ")}.` : ""} Tap a job for what it printed.`;
+        }
+        function lines() {
+          const some = printed.filter((x) => !only || x.job === only);
+          $("whose").textContent = only ? `What ${only} printed` : "What the jobs printed";
+          $("everyone").hidden = !only;
+          $("lines").replaceChildren(
+            ...some.slice(-400).map((x) => {
+              const li = document.createElement("li"),
+                who = document.createElement("span"),
+                what = document.createElement("span");
+              who.textContent = x.job + (x.n > 1 ? ` ${x.n}` : "");
+              what.textContent = x.text;
+              if (x.bad) what.className = "bad";
+              li.append(who, what);
+              return li;
+            }),
+          );
+          $("lines").scrollTop = 1e6;
+        }
+        // Runs the graph in real time, with your functions in workers of their own.
+        function launch() {
+          if (!g || $("err").textContent) return;
+          halt();
+          printed = [];
+          only = "";
+          lines();
+          let queued = false;
+          const me = {};
+          running = me;
+          $("launch").textContent = "Stop";
+          const live = Play.live(g, {
+            code: $("code").value,
+            codes: codes(),
+            onsay(job, n, text, bad) {
+              if (running !== me) return;
+              printed.push({ job, n, text, bad });
+              if (!queued) requestAnimationFrame(() => ((queued = false), lines()));
+              queued = true;
+            },
+            onframe(now, run) {
+              if (running !== me) return;
+              const follow = at >= frames.length - 1 || now.length === 1;
+              frames = [...now];
+              past = run;
+              if (Graph.finished(g, run)) {
+                running = null;
+                $("launch").textContent = "Run";
+              }
+              if (follow) at = frames.length - 1;
+              stop();
+              draw(follow ? "last" : false).then(out);
+            },
+          });
+          me.stop = live.stop;
+        }
+        function halt() {
+          if (!running) return;
+          running.stop?.();
+          running = null;
+          $("launch").textContent = "Run";
+          $("note").textContent = "Stopped";
+          frames.at(-1).note = "Stopped";
+          stop();
+        }
         function choose(n) {
+          if (mine().includes(n)) {
+            only = only === n ? "" : n;
+            $("mock").hidden = true;
+            return lines();
+          }
           picked = n;
           $("mock").hidden = false;
-          $("hint").hidden = true;
           $("mock").firstChild.textContent = `How ${n} ends`;
           $("reply").value = answers[n] || "";
           $("picks").innerHTML = [...new Set(["0", "1", ...Graph.choices(g, n).map(String)])]
@@ -882,7 +1175,8 @@ test >> deploy
           playing = 0;
           stepping = false;
           svg?.pauseAnimations();
-          $("go").textContent = at === frames.length - 1 ? "Replay" : "Play";
+          $("go").textContent = at === frames.length - 1 && frames.length > 1 ? "Replay" : "Play";
+          $("go").disabled = frames.length < 2 || !!running;
         }
         // Plays just the change into this step, then rests there.
         function glide() {
@@ -927,20 +1221,33 @@ test >> deploy
           };
           playing = requestAnimationFrame(tick);
         }
+        const codes = () =>
+          Object.fromEntries(
+            Object.entries(answers)
+              .filter(([n]) => g.tasks.includes(n))
+              .map(([n, a]) => [n, Graph.read(a)]),
+          );
         function restart(auto) {
+          halt();
           stop();
-          ({ frames, run: past } = Play.sim(
-            g,
-            Object.fromEntries(
-              Object.entries(answers)
-                .filter(([n]) => g.tasks.includes(n))
-                .map(([n, a]) => [n, Graph.read(a)]),
-            ),
-          ));
+          hint();
+          if (mine().length) {
+            past = Graph.fresh();
+            frames = [{ ...Play.frame(g, past), note: "Ready to run" }];
+            printed = [];
+            lines();
+            auto = false;
+          } else ({ frames, run: past } = Play.sim(g, codes()));
           at = 0;
           draw(auto).then(out);
         }
-        const keep = () => ({ src: $("src").value, ask: $("ask").value, answers, v: 5 });
+        const keep = () => ({
+          src: $("src").value,
+          code: $("code").value,
+          ask: $("ask").value,
+          answers,
+          v: 5,
+        });
         const store = () => {
           try {
             localStorage.graphlang5 = JSON.stringify(keep());
@@ -953,10 +1260,7 @@ test >> deploy
             if (!n.tasks.length) throw Error("Add a line such as a >> b");
             g = n;
             $("err").textContent = "";
-            if (!g.tasks.includes(picked)) {
-              $("mock").hidden = true;
-              $("hint").hidden = false;
-            }
+            if (!g.tasks.includes(picked)) $("mock").hidden = true;
             restart(auto);
           } catch (e) {
             $("err").textContent = e.message;
@@ -964,9 +1268,11 @@ test >> deploy
           store();
         }
         function example(k, auto) {
-          const [s, qs, a] = EX[k];
+          const [s, qs, a, js] = EX[k];
           $("pick").value = k;
           $("src").value = s;
+          $("code").value = js || "";
+          tab("src");
           $("ask").value = "";
           answers = { ...a };
           picked = "";
@@ -977,6 +1283,22 @@ test >> deploy
           $("tries").innerHTML = qs.map((q) => `<button>${esc(q)}</button>`).join("");
         }
 
+        function tab(f) {
+          for (const b of $("files").children) b.setAttribute("aria-pressed", b.dataset.f === f);
+          $("src").hidden = f !== "src";
+          $("code").hidden = f !== "code";
+        }
+        $("files").onclick = (e) => {
+          const f = e.target.dataset.f;
+          if (!f) return;
+          tab(f);
+          $(f).focus();
+        };
+        $("launch").onclick = () => (running ? halt() : launch());
+        $("everyone").onclick = () => {
+          only = "";
+          lines();
+        };
         $("pick").onchange = (e) => example(e.target.value, true);
         $("tries").onclick = (e) => {
           if (e.target.tagName === "BUTTON") {
@@ -1000,7 +1322,7 @@ test >> deploy
           show(!!playing);
         };
         let wait;
-        $("src").oninput = () => {
+        $("src").oninput = $("code").oninput = () => {
           $("pick").value = "";
           clearTimeout(wait);
           wait = setTimeout(load, 350);
@@ -1074,11 +1396,14 @@ test >> deploy
               saved = null;
             }
           const first = Object.keys(EX)[0],
-            known = Object.keys(EX).find((k) => EX[k][0] === saved?.src);
+            known = Object.keys(EX).find(
+              (k) => EX[k][0] === saved?.src && (EX[k][3] || "") === (saved.code || ""),
+            );
           if (saved?.src && !known) {
             chips(EX[first][1]);
             $("pick").value = "";
             $("src").value = saved.src;
+            $("code").value = saved.code || "";
             $("ask").value = saved.ask || "";
             answers = saved.answers || {};
             load(true);

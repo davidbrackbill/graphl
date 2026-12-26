@@ -34,8 +34,9 @@ risky, reviewer_crashes, merge_conflict, gh_down or patch_hangs.
 | `src/run.ts`, `history.ts` | Carries out a run and writes it down |
 | `src/daemon.ts`, `page.html` | Stays on, and shows runs |
 
-The playground is in `playground/`, and uses the same engine. `bun run playground` builds what it needs; then open
-`playground/index.html` through any local web server.
+The playground is in `playground/`, and uses the same engine. In its Code tab, a job runs the JavaScript function with its
+name, in a worker of its own. `bun run playground` builds what it needs; then open `playground/index.html` through any
+local web server. Every push to `main` puts it online at https://davidbrackbill.github.io/graphl/
 
 ## Language
 
