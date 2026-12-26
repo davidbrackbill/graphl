@@ -1,12 +1,12 @@
 {
   "name": "graphl",
-  "version": "0.1.0",
-  "description": "Describe a job as a graph, check every possible run, run it and watch it",
+  "version": "0.2.0",
+  "description": "Model Boolean graphs, query their structure and explore scenarios in Mermaid and Alloy",
   "scripts": {
     "test": "bun test",
     "types": "tsc -p .",
     "build": "bun build --compile --trim --minify src/cli.ts --outfile dist/grpl",
-    "playground": "bun build src/playground.ts --format=iife --outfile playground/graph.js && cp src/mermaid-run.js playground/",
+    "playground": "bun build src/playground.ts --format=iife --outfile dist/pages/app.js && cp playground/index.html node_modules/mermaid/dist/mermaid.min.js dist/pages/",
     "format": "prettier --write ."
   },
   "dependencies": {

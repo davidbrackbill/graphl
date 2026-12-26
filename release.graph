@@ -1,40 +1,4 @@
-// Build, check from several sides, let three reviewers vote, then ship by size
-setup >> build >> {lint coverage scan}
-
-// coverage exits 3 when it's low. That opens a ticket, but doesn't stop the release
-{lint scan coverage[0 3]} >> {ann bob cy} > 1 >> size
-coverage[3] >> ticket
-
-// Two approvals are enough. Two rejections stop it, and the graph ends with 4
-!{ann bob cy} >> note_objection >> 0
-!{ann bob cy} > 1 >> rework >> 4
-
-// size exits 0 for a small change and 11 for a large one
-size >> ship_now
-size[11] >> canary
-ship_now >> announce
-canary >> announce
-
-// A flaky job tries again by itself
-scan { tries = 3 }
-
-// However it ends
-[] >> cleanup
-
-// This example only simulates a release. Override outcomes with --set.
-setup = "true"
-build = "true"
-lint = "true"
-coverage = "true"
-scan = "true"
-ann = "true"
-bob = "true"
-cy = "true"
-size = "true"
-ticket = "true"
-note_objection = "true"
-rework = "true"
-ship_now = "true"
-canary = "true"
-announce = "true"
-cleanup = "true"
+checks = compile >> test
+approved >> checks >> publish
+!approved >> revise
+!checks >> revise

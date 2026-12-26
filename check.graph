@@ -1,22 +1,3 @@
-// Graphl checks itself, with real commands: grpl run check.graph
-install >> {style types tests build} >> smoke
-! >> report
-
-install {
-  run = "bun install --frozen-lockfile"
-  tries = 3
-  backoff = exponential "2s"
-  timeout = "2m"
-}
-style = "bunx prettier --check ."
-types = "bunx tsc -p ."
-tests {
-  run = "bun test"
-  timeout = "5m"
-}
-build = "bun run build"
-
-// The one-file build has to run a graph by itself
-smoke = "./dist/grpl run release.graph --quiet && rm -rf runs/release"
-
-report = "tail -n 15 $RUN_DIR/*.log"
+// Any two votes suffice.
+{ada ben cy} >= 2 >> accept
+!{ada ben cy} >= 2 >> decline

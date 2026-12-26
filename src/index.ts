@@ -1,6 +1,6 @@
-export { load, sketch } from "./load.ts";
-export { choices, holds, query, read } from "./when.ts";
-export * from "./step.ts";
-export { mermaid, told, tries } from "./mermaid.ts";
-export { seconds } from "./time.ts";
+export { load } from "./load.ts";
+export { evaluate, holds } from "./step.ts";
+export { query, possible, condition } from "./when.ts";
+export { mermaid } from "./mermaid.ts";
+export { alloy } from "./alloy.ts";
 export * from "./types.ts";

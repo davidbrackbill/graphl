@@ -1,84 +1,65 @@
-import { lex, parser } from "./parse.ts";
-import type { Graph, Term, When } from "./types.ts";
+import { parser } from "./parse.ts";
+import { evaluate, holds } from "./step.ts";
+import type { Graph, Guard, Values } from "./types.ts";
 
-/** How each job ended, by name. The whole graph is "". */
-export type Codes = Record<string, number | undefined>;
-
-export const jobsIn = (w: When) => [...new Set(w.terms.map((t) => t.job))];
-
-export function words(t: Term): string {
-  if (t.not) return t.codes.length ? "fail" : "any code";
-  return t.codes.join() === "0" ? "" : `exit ${t.codes.join(" or ")}`;
+function known(g: Graph, name: string) {
+  if (!g.inputs.has(name)) throw Error("Unknown node " + name);
 }
-/** The jobs that make it hold right now, or null if it doesn't. */
-export function holds(w: When, codes: Codes): string[] | null {
-  const ok = w.terms.filter(
-    (t) => codes[t.job] !== undefined && t.codes.includes(codes[t.job]!) !== t.not,
-  );
-  return ok.length >= w.need ? [...new Set(ok.map((t) => t.job))] : null;
-}
-
-export interface Answer {
-  jobs: string[];
-  yes?: boolean;
-  because?: string[];
-}
-/** The left of an arrow is answered yes or no. a. .a a: and :a are answered with jobs. */
-export function query(
-  g: Graph,
-  src: string,
-  codes: Codes,
-  history?: (ref: string) => number | undefined,
-): Answer {
-  const s = src.trim();
-  const known = (n: string) => {
-    if (n && !g.jobs.has(n)) throw Error(`There's no job called ${n}`);
-    return n;
-  };
-  const m = /^(?:([.:])\s*([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*([.:]))$/.exec(s);
-  if (m) {
-    const n = known(m[2] || m[3]);
-    const [near, back] = [(m[1] || m[4]) === ".", !!m[1]];
-    const found = near
-      ? (back ? g.prev : g.next).get(n)!
-      : back
-        ? new Set(g.tasks.filter((t) => g.after.get(t)!.has(n)))
-        : g.after.get(n)!;
-    return { jobs: g.tasks.filter((t) => found.has(t)) };
-  }
-  let w: When;
-  try {
-    const p = parser(lex(s));
-    w = p.side();
-    if (p.at(">>")) throw Error("Ask about one side of the arrow at a time");
-    if (!p.at("\n")) throw Error(`Didn't expect ${p.shown()} here`);
-  } catch (x) {
-    throw Error((x as Error).message.replace(/^Line \d+: /, ""));
-  }
-  const answers = { ...codes };
-  for (const ref of jobsIn(w)) {
-    const [name, selector] = ref.split("@");
-    known(name);
-    if (selector) {
-      if (!history) throw Error("Use grpl ask to query run history");
-      answers[ref] = history(ref);
+function traverse(g: Graph, roots: string[], back: boolean, deep: boolean) {
+  const edges = back ? g.prev : g.next;
+  const found = new Set<string>();
+  const todo = [...roots];
+  for (const n of todo)
+    for (const m of edges.get(n)!) {
+      if (found.has(m)) continue;
+      found.add(m);
+      if (deep) todo.push(m);
     }
-  }
-  const because = holds(w, answers);
-  return { jobs: jobsIn(w), yes: !!because, because: because || [] };
+  return found;
 }
 
-/** The exit codes a graph asks about for a job. */
-export const choices = (g: Graph, n: string): number[] => [
-  ...new Set(g.lines.flatMap((l) => l.when.terms.flatMap((t) => (t.job === n ? t.codes : [])))),
-];
+export function condition(g: Graph, source: string) {
+  const p = parser(source.trim());
+  const w = p.guard();
+  if (!p.done()) throw Error("Ask about a single condition");
+  for (const t of w.terms) known(g, t.name);
+  return w;
+}
 
-/** "1, 0" as a list of exit codes, one per run. */
-export function read(text: string): number[] {
-  return text.split(",").map((s) => {
-    const v = s.trim();
-    if (!/^\d+$/.test(v)) throw Error(`Use an exit code${v ? `, not ${v}` : ""}`);
-    if (+v > 255) throw Error("An exit code is 0 to 255");
-    return +v;
-  });
+export function query(g: Graph, source: string, values: Values = {}) {
+  const s = source.trim();
+  const m = /^(?:([.:])\s*(\w+)|(\w+)\s*([.:]))$/.exec(s);
+  if (m) {
+    const n = m[2] || m[3];
+    known(g, n);
+    const found = traverse(g, [n], !!m[1], (m[1] || m[4]) === ":");
+    return { nodes: g.names.filter((n) => found.has(n)), origin: n };
+  }
+  const guard = condition(g, s);
+  return { nodes: guard.terms.map((t) => t.name), guard, yes: holds(guard, values) };
+}
+
+export type Search = { status: "possible"; choices: Values } | { status: "impossible" | "limit" };
+
+/** Outcomes only accumulate. Any witness can be replayed in topological order.
+ * Ignore unrelated nodes and never report impossibility after a cutoff. */
+export function possible(g: Graph, w: Guard, limit = 10000): Search {
+  const roots = w.terms.map((t) => t.name);
+  const relevant = traverse(g, roots, true, true);
+  for (const n of roots) relevant.add(n);
+  const stack: Values[] = [{}];
+  while (stack.length) {
+    if (--limit < 0) return { status: "limit" };
+    const choices = stack.pop()!;
+    const { values, ready } = evaluate(g, choices);
+    if (holds(w, values)) return { status: "possible", choices };
+    if (
+      w.terms.filter((t) => values[t.name] === undefined || values[t.name] === t.value).length <
+      w.need
+    )
+      continue;
+    const n = ready.find((n) => relevant.has(n));
+    if (n) stack.push({ ...choices, [n]: false }, { ...choices, [n]: true });
+  }
+  return { status: "impossible" };
 }

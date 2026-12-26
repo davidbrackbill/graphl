@@ -2,1423 +2,576 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Graph language</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Graphl · Graph playground</title>
+    <link rel="icon" href="data:," />
     <meta
-      name="claude:search"
-      content="A playground for a small language that describes job graphs. Type a few lines, give jobs JavaScript functions and run the graph for real in the page, or tap a job to pretend how it ends. Watch it step by step, ask questions about it, and export it to Mermaid. Animated Mermaid 13 flowchart in black, white, yellow and red beside a code editor; similar to a DAG or workflow runner."
-    />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=swap"
+      name="description"
+      content="Model a Boolean graph, trace its branches, query dependencies and export Mermaid diagrams or Alloy models."
     />
     <style>
       :root {
-        color-scheme: light dark;
-        --bg: light-dark(#fff, #141414);
-        --ink: light-dark(#000, #f4f4f4);
-        --soft: light-dark(#5c5c5c, #adadad);
-        --line: light-dark(#d4d4d4, #444);
-        --run: #ffe600;
-        --bad: light-dark(#c9200f, #e5412f);
-        --badink: light-dark(#b3150c, #ff8a7a);
-        --code: light-dark(#000, #000);
-      }
-      :root[data-theme="light"] {
-        color-scheme: light;
-      }
-      :root[data-theme="dark"] {
-        color-scheme: dark;
+        --ink: #202429;
+        --soft: #5a616b;
+        --line: #d8dbdd;
+        --paper: #fff;
+        --bg: #f6f6f3;
+        --accent: #ffde48;
+        --blue: #135ee8;
+        --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
       }
       * {
         box-sizing: border-box;
-        min-width: 0;
       }
       body {
         margin: 0;
         background: var(--bg);
         color: var(--ink);
         font:
-          16px/1.5 Archivo,
-          system-ui,
+          15px/1.5 system-ui,
           sans-serif;
-        overflow-x: clip;
       }
-      h1,
-      h2 {
-        line-height: 1.05;
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+        min-width: 0;
+      }
+      button,
+      select,
+      .link {
+        cursor: pointer;
+        border: 1px solid #cdd0d3;
+        border-radius: 7px;
+        padding: 7px 12px;
+        background: white;
+        font-weight: 550;
+        font-size: 14px;
+        line-height: 1.45;
+      }
+      button:enabled:hover,
+      select:hover,
+      .link:hover {
+        border-color: #777;
+        background: #f3f4f6;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid var(--blue);
+        outline-offset: 2px;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      main,
+      header > div {
+        width: min(1390px, 94%);
+        margin: auto;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid var(--line);
+      }
+      header > div,
+      .row,
+      .actions,
+      .choice,
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      header > div {
+        min-height: 72px;
+      }
+      h1 {
+        font-size: 25px;
+        letter-spacing: -1.1px;
         margin: 0;
-        font-weight: 800;
+      }
+      header span {
+        color: var(--soft);
+        font-size: 15px;
+        border-left: 1px solid var(--line);
+        margin-left: 6px;
+        padding-left: 14px;
+      }
+      header a {
+        margin-left: auto;
+        font-weight: 550;
+        font-size: 14px;
+      }
+      main {
+        padding: 24px 0 50px;
+      }
+      .bar,
+      .row,
+      .choice {
+        justify-content: space-between;
+      }
+      .bar {
+        margin-bottom: 16px;
+      }
+      label {
+        font-weight: 600;
+        font-size: 14px;
       }
       h2 {
-        font-size: 26px;
+        font-size: 16px;
+        letter-spacing: -0.3px;
+        margin: 0;
+      }
+      small,
+      .muted {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(330px, 32%) minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+      section,
+      details {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .row {
+        min-height: 52px;
+        padding: 10px 17px;
+        border-bottom: 1px solid var(--line);
       }
       code,
       pre,
       textarea,
-      #ask {
-        font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+      input,
+      .choice strong,
+      .chips button,
+      .trail button {
+        font: 14px/1.55 var(--mono);
       }
-      button,
-      select {
-        font:
-          600 15px Archivo,
-          system-ui,
-          sans-serif;
-        min-height: 44px;
-        padding: 0 14px;
-        border: 2px solid var(--ink);
-        background: var(--bg);
-        color: var(--ink);
-        cursor: pointer;
+      textarea {
+        display: block;
+        width: 100%;
+        height: 228px;
+        resize: vertical;
+        border: 0;
+        line-height: 1.8;
+        font-size: 15px;
+        padding: 16px;
+        background: #202429;
+        color: #fff;
+        tab-size: 2;
+        white-space: pre;
+        overflow: auto;
+        outline-offset: -3px !important;
       }
-      button:disabled {
-        opacity: 0.35;
-        cursor: default;
+      .pad {
+        padding: 16px 17px;
       }
-      :focus-visible {
-        outline: 3px solid var(--run);
-        outline-offset: 2px;
-        box-shadow: 0 0 0 2px #000;
+      .pad p {
+        margin: 0 0 10px;
       }
-      pre,
-      .scroll {
-        overflow-x: auto;
+      #status {
+        font-size: 13px;
       }
-      @media (prefers-reduced-motion: reduce) {
-        *,
-        *::before,
-        *::after {
-          animation: none !important;
-          transition: none !important;
-        }
+      .error {
+        color: #a5261b !important;
       }
-    </style>
-  </head>
-  <body>
-    <style>
-      header {
+      #err:not(:empty) {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .choice {
+        padding: 7px 0;
+        border-bottom: 1px solid #eee;
+      }
+      .choice:last-child {
+        border: 0;
+      }
+      .choice strong {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .choice button {
+        font: 600 14px var(--mono);
+        padding: 7px 13px;
+      }
+      .yes {
+        background: #c3f0dc;
+        border-color: #9edbc1;
+      }
+      .no {
+        background: #e2dafa;
+        border-color: #cbbef6;
+      }
+      .row button,
+      .chips button,
+      .trail button {
+        padding: 4px 8px;
+        font-size: 13px;
+      }
+      .chips button,
+      .trail button {
+        background: #f7f8fa;
+      }
+      .trail,
+      .chips {
         display: flex;
         flex-wrap: wrap;
-        gap: 12px 24px;
-        align-items: center;
-        justify-content: space-between;
-        padding: 18px max(16px, 3vw);
+        gap: 6px;
       }
-      h1 {
-        font-size: 32px;
+      .trail:not(:empty) {
+        margin: 0 0 10px;
       }
-      header label {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        color: var(--soft);
+      .trail button {
+        overflow-wrap: anywhere;
+        max-width: 100%;
       }
-      main {
+      #canvas {
         display: grid;
-        grid-template: "stage" "query" "edit" / minmax(0, 1fr);
-        border-top: 2px solid var(--ink);
+        place-items: center;
+        overflow: auto;
+        min-height: 352px;
+        height: clamp(352px, 45vh, 540px);
+        background: radial-gradient(#dedfe2 0.7px, transparent 0.8px) 0 0/15px 15px;
+        padding: 16px;
       }
-      #stage {
-        grid-area: stage;
-      }
-      #query {
-        grid-area: query;
-      }
-      #edit {
-        grid-area: edit;
-      }
-      #chart {
-        background: #fff;
-        color: #000;
-        padding: 16px max(12px, 2vw);
-        overflow-x: auto;
-        min-height: 260px;
-        display: grid;
-        align-items: center;
-        justify-items: center;
-      }
-      #chart svg {
-        display: block;
+      #canvas svg {
+        width: 100%;
+        height: 100%;
         max-width: none !important;
+        min-height: 0;
       }
-      #chart .node {
+      #canvas.large {
+        display: block;
+      }
+      #canvas.large svg {
+        min-width: 100%;
+        min-height: 100%;
+        width: auto;
+        height: auto;
+      }
+      #canvas .node[role="button"] {
         cursor: pointer;
       }
-      #chart .dim {
-        opacity: 0.2;
+      #canvas .node[role="button"]:hover rect {
+        stroke-width: 3px !important;
       }
-      #chart .node:focus-visible {
-        outline: 3px solid #000;
-        outline-offset: 3px;
-        box-shadow: none;
+      #diagram {
+        border-bottom: 1px solid var(--line);
       }
-      #chart .tag {
-        font:
-          600 12px Archivo,
-          sans-serif;
-        text-anchor: middle;
-        fill: #b3150c;
-        stroke: #fff;
-        stroke-width: 4px;
-        paint-order: stroke;
+      #diagram:fullscreen {
+        background: #fff;
       }
-      #note {
-        margin: 0;
-        padding: 12px 16px 10px;
-        font-weight: 600;
-        text-align: center;
-        min-height: 40px;
+      #diagram:fullscreen #canvas {
+        height: calc(100vh - 60px);
       }
-      #note.bad {
-        color: var(--badink);
+      .legend {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+        color: var(--soft);
+        font-size: 12px;
       }
-      #play {
+      .legend i {
+        display: inline-block;
+        vertical-align: middle;
+        width: 11px;
+        height: 11px;
+        border-radius: 3px;
+        border: 1px solid #999;
+        margin-right: 4px;
+      }
+      .query {
         display: flex;
         gap: 8px;
-        align-items: center;
-        padding: 0 16px 14px;
-        max-width: 760px;
-        margin: auto;
+        margin: 11px 0;
       }
-      #go,
-      #launch {
-        background: var(--run);
-        color: #000;
-        min-width: 92px;
+      input {
+        border: 1px solid #bbc0c6;
+        border-radius: 7px;
+        flex: 1;
+        padding: 8px 10px;
+        font-size: 15px;
       }
-      #launch:not([hidden]) + #go {
-        background: var(--bg);
+      .primary {
+        background: #202429;
+        color: white;
+        border-color: #202429;
+      }
+      .primary:enabled:hover {
+        background: #343a40;
+      }
+      #answer {
+        margin-top: 12px;
+        overflow-wrap: anywhere;
+      }
+      #answer button {
+        margin-left: 8px;
+        padding: 4px 9px;
+      }
+      details {
+        margin-top: 16px;
+      }
+      summary {
+        font-weight: 600;
+        cursor: pointer;
+        padding: 14px 17px;
+      }
+      .guide {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 12px 24px;
+        padding: 0 17px 18px;
+      }
+      .guide p {
+        margin: 0;
+        font-size: 14px;
+        color: var(--soft);
+      }
+      .guide code {
+        display: block;
         color: var(--ink);
+        font-weight: 600;
       }
-      @media (max-width: 600px) {
-        #play {
+      dialog {
+        width: min(780px, 94%);
+        padding: 0;
+        border: 0;
+        border-radius: 12px;
+        color: inherit;
+      }
+      dialog::backdrop {
+        background: #161a2180;
+      }
+      pre {
+        margin: 0;
+        background: #202429;
+        color: white;
+        overflow: auto;
+        padding: 18px;
+        max-height: 55vh;
+      }
+      @media (max-width: 900px) {
+        .layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .side {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .side > div + div {
+          border-left: 1px solid var(--line);
+        }
+      }
+      @media (max-width: 650px) {
+        main {
+          padding: 14px 0;
+        }
+        header > div {
+          min-height: 60px;
+        }
+        header span {
+          font-size: 13px;
+        }
+        h1 {
+          font-size: 22px;
+        }
+        .side {
+          display: block;
+        }
+        textarea {
+          height: 145px;
+          font-size: 14px;
+          padding: 12px;
+        }
+        .bar,
+        .bar .actions {
+          width: 100%;
+        }
+        .bar .actions > * {
+          flex: auto;
+          padding: 8px;
+          font-size: 13px;
+        }
+        .row,
+        .pad {
+          padding: 10px 12px;
+        }
+        .query {
           flex-wrap: wrap;
         }
-        #play button {
-          flex: 1;
-        }
-        #play #at {
+        .query input {
           flex: 1 0 100%;
-          order: 1;
         }
-      }
-      #printed {
-        padding: 0 16px 18px;
-        max-width: 760px;
-        margin: auto;
-      }
-      #printed > div {
-        display: flex;
-        min-height: 44px;
-        align-items: center;
-        justify-content: space-between;
-      }
-      #lines {
-        list-style: none;
-        margin: 0;
-        padding: 10px 14px;
-        background: #000;
-        color: #fff;
-        font:
-          14px/1.6 "JetBrains Mono",
-          monospace;
-        min-height: 92px;
-        max-height: 260px;
-        overflow-y: auto;
-      }
-      #lines li {
-        display: grid;
-        grid-template-columns: minmax(5em, auto) 1fr;
-        gap: 14px;
-        overflow-wrap: anywhere;
-        white-space: pre-wrap;
-      }
-      #lines li span:first-child {
-        color: #adadad;
-      }
-      #lines .bad {
-        color: #ff8a7a;
-      }
-      #at {
-        flex: 1;
-        accent-color: var(--ink);
-        height: 44px;
-      }
-      #mock {
-        padding: 0 16px 18px;
-        max-width: 760px;
-        margin: auto;
-      }
-      #mock label {
-        font-weight: 600;
-      }
-      #mock > div:first-of-type {
-        display: flex;
-        margin-top: 6px;
-      }
-      #reply {
-        flex: 1;
-        font:
-          16px "JetBrains Mono",
-          monospace;
-        min-height: 46px;
-        padding: 0 12px;
-        border: 2px solid var(--ink);
-        background: var(--bg);
-        color: var(--ink);
-        border-radius: 0;
-      }
-      #mock > div:first-of-type button {
-        border-left: 0;
-      }
-      #picks {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 10px;
-      }
-      #picks button {
-        border-width: 1px;
-        font:
-          14px "JetBrains Mono",
-          monospace;
-      }
-      #mockhelp {
-        margin: 8px 0 0;
-        color: var(--soft);
-        font-size: 14px;
-      }
-      #mockhelp.bad {
-        color: var(--badink);
-      }
-      .hint {
-        margin: 0;
-        color: var(--soft);
-        font-size: 14px;
-        text-align: center;
-        padding: 0 16px 16px;
+        #canvas {
+          min-height: 210px;
+          height: 375px;
+          padding: 6px;
+        }
+        .layout {
+          gap: 10px;
+        }
+        .side .pad {
+          padding: 9px 12px;
+        }
+        .legend {
+          gap: 6px;
+        }
       }
     </style>
+    <script defer src="mermaid.min.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
     <header>
-      <h1>Graph language</h1>
-      <label for="pick"
-        >Example
-        <select id="pick"></select
-      ></label>
+      <div>
+        <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+          <rect width="36" height="36" rx="8" fill="#ffde48" />
+          <path
+            d="M9 18H15L22 9H27M15 18L22 27H27"
+            stroke="#202429"
+            stroke-width="2.4"
+            fill="none"
+          />
+          <g fill="#202429">
+            <circle cx="9" cy="18" r="3.5" />
+            <circle cx="26" cy="9" r="3.5" />
+            <circle cx="26" cy="27" r="3.5" />
+          </g>
+        </svg>
+        <h1>Graphl</h1>
+        <span>Playground</span><a href="https://github.com/davidbrackbill/graphl">GitHub</a>
+      </div>
     </header>
     <main>
-      <section id="stage" aria-label="Graph">
-        <div id="chart"><p>Loading Mermaid 13…</p></div>
-        <p id="note" role="status"></p>
-        <div id="play">
-          <button id="launch" hidden>Run</button><button id="go">Play</button
-          ><button id="back" aria-label="Step back">Back</button
-          ><input id="at" type="range" min="0" value="0" aria-label="Position in the run" /><button
-            id="next"
-            aria-label="Step forward"
-          >
-            Step
-          </button>
+      <div class="bar">
+        <div class="actions">
+          <label for="example">Example</label
+          ><select id="example"></select>
         </div>
-        <p class="hint" id="hint"></p>
-        <div id="printed" hidden>
-          <div><b id="whose"></b><button id="everyone" hidden>Show all</button></div>
-          <ol id="lines" tabindex="0" aria-label="What the jobs printed"></ol>
+        <div class="actions">
+          <button id="share">Copy link</button><button id="svg">Save SVG</button
+          ><button class="primary" id="export">Export</button>
         </div>
-        <form id="mock" hidden>
-          <label for="reply"></label>
+      </div>
+      <div class="layout">
+        <section class="side">
           <div>
-            <input
-              id="reply"
-              autocomplete="off"
-              autocapitalize="off"
+            <div class="row">
+              <h2><label for="source">Model</label></h2>
+              <span id="status"></span>
+            </div>
+            <textarea
+              id="source"
               spellcheck="false"
-              placeholder="0"
-            /><button>Set</button>
+              autocorrect="off"
+              autocapitalize="off"
+              aria-describedby="err"
+            ></textarea>
+            <div id="err" class="error" role="alert"></div>
           </div>
-          <div id="picks"></div>
-          <p id="mockhelp"></p>
-        </form>
-      </section>
-      <style>
-        #query {
-          padding: 18px max(16px, 2vw);
-          border-top: 2px solid var(--ink);
-        }
-        #query label {
-          font-weight: 600;
-          display: block;
-          margin-bottom: 6px;
-        }
-        #askrow {
-          display: flex;
-        }
-        #ask {
-          flex: 1;
-          font-size: 16px;
-          min-height: 46px;
-          padding: 0 12px;
-          border: 2px solid var(--ink);
-          background: var(--bg);
-          color: var(--ink);
-          border-radius: 0;
-        }
-        #askrow button {
-          border-left: 0;
-        }
-        #answer {
-          margin: 10px 0 0;
-          min-height: 24px;
-          overflow-wrap: anywhere;
-        }
-        #answer.bad {
-          color: var(--badink);
-        }
-        #tries {
-          display: flex;
-          gap: 8px;
-          margin-top: 12px;
-          overflow-x: auto;
-          padding: 4px;
-        }
-        #tries button {
-          flex: none;
-          border-width: 1px;
-          font:
-            14px "JetBrains Mono",
-            monospace;
-        }
-      </style>
-      <section id="query" aria-label="Ask">
-        <label for="ask">Ask about this moment</label>
-        <div id="askrow">
-          <input id="ask" autocomplete="off" autocapitalize="off" spellcheck="false" /><button
-            id="clear"
-          >
-            Clear
-          </button>
-        </div>
-        <p id="answer" role="status"></p>
-        <div id="tries"></div>
-      </section>
-      <style>
-        #edit {
-          background: #000;
-          color: #fff;
-          display: flex;
-          flex-direction: column;
-          border-top: 2px solid var(--ink);
-        }
-        #files {
-          margin: 0;
-          padding: 12px 16px 4px;
-        }
-        #files button {
-          background: #000;
-          color: #fff;
-          border-color: #fff;
-        }
-        #files [aria-pressed="true"] {
-          background: #fff;
-          color: #000;
-        }
-        #edit [hidden] {
-          display: none;
-        }
-        #src,
-        #code {
-          flex: 1;
-          width: 100%;
-          min-height: 270px;
-          border: 0;
-          resize: vertical;
-          background: #000;
-          color: #fff;
-          font-size: 16px;
-          line-height: 1.6;
-          padding: 8px 16px 16px;
-          white-space: pre;
-          overflow: auto;
-          caret-color: var(--run);
-          border-radius: 0;
-        }
-        #src:focus,
-        #code:focus {
-          outline: none;
-          box-shadow: inset 4px 0 0 var(--run);
-        }
-        #err {
-          margin: 0;
-          padding: 10px 16px;
-          background: #c9200f;
-          color: #fff;
-          overflow-wrap: anywhere;
-        }
-        #err:empty {
-          display: none;
-        }
-        @media (min-width: 900px) {
-          main {
-            grid-template: "edit stage" 1fr "edit query" auto/minmax(320px, 38%) minmax(0, 1fr);
-          }
-          #edit {
-            border-top: 0;
-          }
-          #chart {
-            min-height: 400px;
-          }
-        }
-      </style>
-      <section id="edit" aria-label="Program">
-        <div class="tabs" id="files">
-          <button data-f="src" aria-pressed="true">Graph</button>
-          <button data-f="code" aria-pressed="false">Code</button>
-        </div>
-        <textarea
-          id="src"
-          aria-label="Graph"
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-        ></textarea>
-        <textarea
-          id="code"
-          aria-label="Code"
-          hidden
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-          placeholder="// A job runs the function with its name&#10;function build() {&#10;  return 42;&#10;}"
-        ></textarea>
-        <p id="err" role="alert"></p>
-      </section>
-    </main>
-    <style>
-      .low {
-        border-top: 2px solid var(--ink);
-        padding: 32px max(16px, 3vw);
-        display: grid;
-        gap: 32px 48px;
-      }
-      @media (min-width: 900px) {
-        .low {
-          grid-template-columns: 1fr 1fr;
-        }
-      }
-      .low > * {
-        align-self: start;
-      }
-      dl {
-        margin: 14px 0 0;
-      }
-      dl div {
-        display: grid;
-        grid-template-columns: minmax(0, 11fr) minmax(0, 10fr);
-        gap: 14px;
-        border-top: 1px solid var(--line);
-        padding: 8px 0;
-      }
-      dt {
-        white-space: pre-wrap;
-        font:
-          14px/1.6 "JetBrains Mono",
-          monospace;
-        overflow-wrap: anywhere;
-      }
-      dd {
-        margin: 0;
-        font-size: 15px;
-      }
-      h3 {
-        margin: 24px 0 0;
-        font-size: 17px;
-      }
-      #log {
-        list-style: none;
-        margin: 14px 0 0;
-        padding: 0;
-        font:
-          14px/1.7 "JetBrains Mono",
-          monospace;
-        max-height: 300px;
-        overflow-y: auto;
-      }
-      #log li {
-        border-top: 1px solid var(--line);
-        padding: 5px 0;
-        display: grid;
-        grid-template-columns: 3em 1fr;
-      }
-      .tabs {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 14px;
-      }
-      .tabs [aria-pressed="true"] {
-        background: var(--ink);
-        color: var(--bg);
-      }
-      #about {
-        margin: 12px 0 0;
-        font-size: 15px;
-      }
-      #out {
-        background: #000;
-        color: #fff;
-        padding: 14px;
-        font-size: 13px;
-        line-height: 1.55;
-        max-height: 340px;
-        overflow: auto;
-        margin: 10px 0 0;
-      }
-    </style>
-    <div class="low">
-      <section>
-        <h2>Language</h2>
-        <div id="ref"></div>
-      </section>
-      <div>
-        <section>
-          <h2>What happened</h2>
-          <ol id="log"></ol>
+          <div>
+            <div class="row">
+              <h2>Scenario</h2>
+              <div class="actions">
+                <button id="undo">Undo</button><button id="reset">Reset</button>
+              </div>
+            </div>
+            <div class="pad">
+              <div class="trail" id="trail"></div>
+              <p class="muted" id="hint"></p>
+              <div id="choices"></div>
+            </div>
+          </div>
         </section>
-        <section style="margin-top: 32px">
-          <h2>Export</h2>
-          <div class="tabs">
-            <button data-k="mermaid" aria-pressed="true">Mermaid</button
-            ><button data-k="svg">Animated SVG</button><button data-k="extension">Extension</button
-            ><button id="copy">Copy</button>
+        <section>
+          <div id="diagram">
+            <div class="row">
+              <h2>Mermaid</h2>
+              <div class="legend">
+                <span><i style="background: #fff0a8"></i>Ready</span
+                ><span><i style="background: #c3f0dc"></i>True</span
+                ><span><i style="background: #e2dafa"></i>False</span
+                ><span><i style="border: 2px solid #135ee8"></i>Match</span>
+              </div>
+              <div class="actions">
+                <button id="zoom">Actual size</button><button id="expand">Expand</button>
+              </div>
+            </div>
+            <div id="canvas"></div>
           </div>
-          <p id="about"></p>
-          <pre id="out" tabindex="0"></pre>
+          <div class="pad">
+            <div class="row" style="padding: 0; border: 0; min-height: 0">
+              <h2><label for="ask">Query</label></h2>
+              <small>Click a node to see its ancestors</small>
+            </div>
+            <form class="query" id="form">
+              <input
+                id="ask"
+                placeholder=":deploy or {lint test}"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+              /><button class="primary" id="inspect">Inspect</button
+              ><button type="button" id="possible">Possible?</button>
+            </form>
+            <div class="chips" id="chips"></div>
+            <div id="answer" aria-live="polite"></div>
+          </div>
         </section>
       </div>
-    </div>
-    <script src="graph.js"></script>
-    <script src="play.js"></script>
-    <script src="mermaid-run.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@13.0.0/dist/mermaid.min.js"></script>
-    <script>
-      {
-        const $ = (id) => document.getElementById(id),
-          NS = "http://www.w3.org/2000/svg";
-        const EX = {
-          "Live: open issues": [
-            `// This one runs for real. See the Code tab, then press Run
-load >> clean >> report
-!load >> use_sample >> report
-use_sample >> 0
-
-load {
-  tries = 2
-  backoff = "1s"
-  timeout = "8s"
-}`,
-            ["!load", "report", "[]"],
-            {},
-            `// A job runs the function with its name. It gets what earlier jobs returned
-async function load() {
-  const r = await fetch("https://api.github.com/repos/oven-sh/bun/issues?per_page=50");
-  if (!r.ok) exit(3);
-  return r.json();
-}
-
-// If GitHub can't be reached
-function use_sample({ load }) {
-  console.log("Using a sample, because: " + load.error);
-  return [{ title: "Crash on start", comments: 9 }, { title: "Typo in docs", comments: 1 }];
-}
-
-function clean({ load }) {
-  const issues = load.filter((x) => !x.pull_request);
-  console.log(issues.length + " of " + load.length + " are issues");
-  return issues.map(({ title, comments }) => ({ title, comments }));
-}
-
-function report({ clean, use_sample }) {
-  const top = (clean || use_sample).sort((a, b) => b.comments - a.comments);
-  for (const x of top.slice(0, 5)) console.log(x.comments + "  " + x.title);
-}
-`,
-          ],
-          "Live: guess until right": [
-            `// The chain starts again from the top whenever check fails
-game = guess >> check
-game >> celebrate
-
-game { tries = 10 }`,
-            ["game", "!game", "celebrate"],
-            {},
-            `// Results from the last try are still there on the next one
-function guess({ check, guess }) {
-  if (!guess) return { low: 1, high: 100, n: 50 };
-  const low = check.code === 2 ? guess.n + 1 : guess.low;
-  const high = check.code === 3 ? guess.n - 1 : guess.high;
-  return { low, high, n: Math.floor((low + high) / 2) };
-}
-
-const secret = 37;
-
-async function check({ guess }, { chainTry }) {
-  await new Promise((done) => setTimeout(done, 400));
-  console.log("Guess " + chainTry + ": " + guess.n);
-  if (guess.n < secret) exit(2); // too low
-  if (guess.n > secret) exit(3); // too high
-}
-
-function celebrate({ guess }) {
-  return "It was " + guess.n;
-}
-`,
-          ],
-          "Live: side by side": [
-            `// Each job has a worker of its own, so they really run at once
-split >> {low mid high} >> add
-split >> stuck
-stuck[124] >> gave_up
-
-stuck { timeout = "2s" }`,
-            ["{low mid high}", "stuck[124]", "add"],
-            {},
-            `function split() {
-  return { low: [0, 2e6], mid: [2e6, 4e6], high: [4e6, 6e6] };
-}
-
-function primes([from, to]) {
-  let found = 0;
-  for (let n = Math.max(2, from); n < to; n++) {
-    let d = 2;
-    while (d * d <= n && n % d) d++;
-    if (d * d > n) found++;
-  }
-  return found;
-}
-
-function low({ split }) {
-  return primes(split.low);
-}
-function mid({ split }) {
-  return primes(split.mid);
-}
-function high({ split }) {
-  return primes(split.high);
-}
-
-function add({ low, mid, high }) {
-  return low + mid + high + " primes under 6 million";
-}
-
-// Never ends, so its timeout stops it. The page keeps working
-function stuck() {
-  while (true);
-}
-function gave_up({ stuck }) {
-  console.log("stuck: " + stuck.error);
-}
-`,
-          ],
-          "Fix a broken build": [
-            `// A name makes several jobs into one, so they can be tried again together
-fix = patch >> test >> review
-check_ci[1] >> fix >> merge
-! >> tell_me
-
-fix { tries = 3 }`,
-            ["fix", "!check_ci", "!", ".fix"],
-            { check_ci: "1", test: "1, 0", review: "1, 0" },
-          ],
-          "Give up after three tries": [
-            `fix = patch >> test
-check_ci[1] >> fix >> merge
-! >> tell_me
-
-fix { tries = 3 }`,
-            ["!fix", "merge[]", "!"],
-            { check_ci: "1", test: "1" },
-          ],
-          "Retry, then fall back": [
-            `fetch >> load
-!fetch >> use_cache >> 0
-
-// Waits 1m, then 2m. Nothing else sees a failure until the last try
-fetch {
-  run = "curl -f example.com/data"
-  tries = 3
-  backoff = exponential "1m"
-}`,
-            ["!fetch", "use_cache", "fetch:"],
-            { fetch: "22" },
-          ],
-          "Deploy or roll back": [
-            `build >> deploy >> smoke
-
-// The graph ends with 3 if it had to roll back
-!deploy >> rollback >> 3
-
-[3] >> open_ticket >> 3
->> announce`,
-            ["deploy", "[3]", "[]"],
-            { deploy: "1" },
-          ],
-          "Always clean up": [
-            `create >> train >> score
-
-// About the whole graph, once everything else is over
-[] >> remove
-! >> tell_me`,
-            ["score[]", "!", "[]"],
-            { train: "1" },
-          ],
-          "Clean up after one part": [
-            `work = train >> score
-create_db >> work >> publish
-work[] >> drop_db
-
-work { tries = 2 }`,
-            ["work[]", ".drop_db", "work:"],
-            { score: "1, 0" },
-          ],
-          "Pick a path from an exit code": [
-            `// sort exits 10 for a bug, 11 for a question,
-// 12 for spam and 13 for a duplicate
-ticket >> sort
-sort[10] >> fix
-sort[11] >> reply
-sort[12 13] >> close`,
-            ["sort[10]", "sort[12 13]", "sort.", ".close"],
-            { sort: "10" },
-          ],
-          "Two votes out of three": [
-            `// Exit 0 is a yes, anything else a no
-build >> {ann bob cy} > 1 >> publish
-!{ann bob cy} >> note_objection >> 0
-!{ann bob cy} > 1 >> rework >> 4`,
-            ["{ann bob cy} > 1", "!{ann bob cy} > 1", ".publish"],
-            { bob: "1" },
-          ],
-          "Warn without stopping": [
-            `// coverage exits 3 when it's under 80%
-build >> coverage
-coverage[0 3] >> release
-coverage[3] >> ticket`,
-            ["coverage[3]", "coverage[0 3]", "coverage."],
-            { coverage: "3" },
-          ],
-          "A failure nobody covers": [
-            `build >> {test lint}
-test >> deploy
-
-// Reacting isn't enough. The graph still ends with lint's code
-!lint >> tell_me`,
-            ["!lint", "{test lint}", "!"],
-            { lint: "2" },
-          ],
-        };
-        const REF = [
-          ["Lines"],
-          ["a >> b", "When a passes, start b"],
-          ["!a >> b", "When a has failed for good"],
-          [
-            "a[3]   a[0 3]   a[]",
-            "An explicit match catches the code when the edge fires. Empty brackets only observe.",
-          ],
-          ["{a b} >> c", "When both have passed"],
-          ["!{a b} >> c", "As soon as one of them fails"],
-          ["{a[] b[]} >> c", "When both are over, either way"],
-          [
-            "{a b c} > 1 >> d",
-            "When more than one has passed. Also >=, and !{a b c} > 1 for fails",
-          ],
-          ["a >> {b c}", "Start both"],
-          [
-            "a >> c\nb >> c",
-            "Each line works alone, so the first to pass starts c. It doesn't run twice",
-          ],
-          ["The whole graph"],
-          ["[] >> a", "Once everything else is over"],
-          ["! >> a   [3] >> a   >> a", "The same, but only if it failed, ended with 3, or passed"],
-          ["!a >> b >> 3", "If this line gets that far, the graph ends with 3 instead of a's code"],
-          ["a[3] >> b >> 3", "Catch 3 and raise it again if b passes"],
-          ["!a >> b >> 0", "The failure is dealt with"],
-          ["Names"],
-          ["work = a >> b", "A job made of jobs. Outside it, use only its name"],
-          ["work { tries = 3 }", "If anything in it fails, start again from the top"],
-          ["Code"],
-          [
-            "function a({ b }, run) {\n  return b + 1;\n}",
-            "Job a runs this. It gets what earlier jobs returned, by name, or { code, error } if they failed. run has try and chainTry",
-          ],
-          ["return   throw   exit(3)", "Passes; fails with 1; ends with 3"],
-          ['import x from\n  "https://esm.sh/x"', "Libraries work too, at the top of the code"],
-          ["Settings"],
-          ['a = "make a"', "The command. This page can't run it, so it pretends"],
-          ["retry = [1 124]", "Only retry these exit codes, up to tries"],
-          ["tries = 3", "Three goes in all. 1 unless you set it"],
-          [
-            'backoff = "5m"\nbackoff = linear "1m"\nbackoff = exponential "1m"',
-            'Wait before each new try. The first is always 5m, linear goes 1m, 2m, 3m and exponential 1m, 2m, 4m. Use ms, s, m, h or d. A second time caps it: exponential "1m" "30m"',
-          ],
-          ['timeout = "10m"', "The runner stops the job after that, with exit code 124"],
-          [
-            '{ cron = "0 6 * * *" }\n{ watch = "inbox/*.csv" }',
-            "Choose one trigger in an opening block. Each filename triggers once. History with @ needs the CLI.",
-          ],
-          ["How a graph ends"],
-          ["0", "Nothing failed, or a line that ends with 0 dealt with it"],
-          ["Another number", "A line that ends with it was reached"],
-          ["A job's code", "Its failure wasn't dealt with. The first one counts"],
-          ["Questions"],
-          ["a   !a   a[3]   !   []", "Any left side, answered yes or no at this moment"],
-          ["a.   .a   a:   :a", "Next, previous, everything after, everything before"],
-        ];
-        $("ref").innerHTML =
-          REF.map(([a, b]) =>
-            !b ? `</dl><h3>${esc(a)}</h3><dl>` : `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`,
-          )
-            .join("")
-            .replace("</dl>", "") + "</dl>";
-        $("pick").innerHTML =
-          Object.keys(EX)
-            .map((k) => `<option>${esc(k)}</option>`)
-            .join("") + '<option value="" hidden>Your own</option>';
-
-        let stepping = false,
-          running = null,
-          printed = [],
-          only = "",
-          g,
-          past,
-          frames = [],
-          at = 0,
-          answers = {},
-          picked = "",
-          playing = 0,
-          kind = "mermaid",
-          svg = null,
-          svgText = "",
-          turn = 0,
-          extension = "";
-        function esc(s) {
-          return String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt() + ";");
-        }
-
-        // ---------- Mermaid 13 draws and animates; this page only moves its clock ----------
-        // Frame k of the run is second k of the animation, so scrubbing is setCurrentTime.
-        const chartText = () => Graph.mermaid(g, past);
-        const ready = (async () => {
-          if (!window.mermaid)
-            throw Error("Mermaid 13 couldn't load. Check your connection and reload.");
-          mermaid.initialize({ startOnLoad: false });
-          await mermaid.registerPlugins([MermaidRun]);
-        })();
-        ready.catch(() => {});
-        // auto: true plays it, "last" plays just the latest change.
-        async function draw(auto) {
-          const mine = ++turn,
-            box = $("chart");
-          try {
-            await ready;
-            const text = chartText(),
-              css = getComputedStyle(box),
-              room = box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-            const wide = (s) => +/viewBox="\S+ \S+ (\S+)/.exec(s)[1];
-            let s = (await mermaid.render("run", text)).svg;
-            if (wide(s) > room * 1.12)
-              s = (await mermaid.render("run", text.replace("flowchart LR", "flowchart TB"))).svg;
-            if (mine !== turn) return;
-            const holder = document.createElement("div");
-            holder.innerHTML = s;
-            svg = holder.firstElementChild;
-            svgText = s;
-            const w = wide(s),
-              k = Math.min(1.15, Math.max(0.6, room / w));
-            svg.setAttribute("width", w * k);
-            svg.style.width = w * k + "px";
-            box.replaceChildren(svg);
-            svg.pauseAnimations();
-            for (const n of g.tasks) {
-              const t = node(n);
-              if (!t) continue;
-              t.setAttribute("tabindex", 0);
-              t.setAttribute("role", "button");
-              t.onclick = () => choose(n);
-              t.onkeydown = (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  t.onclick();
-                }
-              };
-              if (answers[n]) {
-                const r = t.querySelector("rect"),
-                  x = document.createElementNS(NS, "text");
-                x.setAttribute("class", "tag");
-                x.setAttribute("y", +r.getAttribute("y") + +r.getAttribute("height") + 13);
-                x.textContent = answers[n].length > 13 ? answers[n].slice(0, 12) + "…" : answers[n];
-                t.append(x);
-              }
-            }
-            auto === "last" ? glide() : auto ? play() : show();
-          } catch (e) {
-            if (mine === turn) {
-              svg = null;
-              const p = document.createElement("p");
-              p.textContent = e.message;
-              box.replaceChildren(p);
-              show();
-            }
-          }
-        }
-        // The jobs with a function of their own.
-        const mine = () => (g ? Play.real(g, $("code").value) : []);
-        function hint() {
-          const real = mine(),
-            rest = g.tasks.filter((n) => !real.includes(n) && !g.jobs.get(n).holds);
-          $("launch").hidden = $("printed").hidden = !real.length;
-          $("hint").textContent = !real.length
-            ? "Tap a job to choose how it ends. Nothing runs for real until you give a job some code."
-            : `Runs your code: ${real.join(", ")}.${rest.length ? ` Pretends: ${rest.join(", ")}.` : ""} Tap a job for what it printed.`;
-        }
-        function lines() {
-          const some = printed.filter((x) => !only || x.job === only);
-          $("whose").textContent = only ? `What ${only} printed` : "What the jobs printed";
-          $("everyone").hidden = !only;
-          $("lines").replaceChildren(
-            ...some.slice(-400).map((x) => {
-              const li = document.createElement("li"),
-                who = document.createElement("span"),
-                what = document.createElement("span");
-              who.textContent = x.job + (x.n > 1 ? ` ${x.n}` : "");
-              what.textContent = x.text;
-              if (x.bad) what.className = "bad";
-              li.append(who, what);
-              return li;
-            }),
-          );
-          $("lines").scrollTop = 1e6;
-        }
-        // Runs the graph in real time, with your functions in workers of their own.
-        function launch() {
-          if (!g || $("err").textContent) return;
-          halt();
-          printed = [];
-          only = "";
-          lines();
-          let queued = false;
-          const me = {};
-          running = me;
-          $("launch").textContent = "Stop";
-          const live = Play.live(g, {
-            code: $("code").value,
-            codes: codes(),
-            onsay(job, n, text, bad) {
-              if (running !== me) return;
-              printed.push({ job, n, text, bad });
-              if (!queued) requestAnimationFrame(() => ((queued = false), lines()));
-              queued = true;
-            },
-            onframe(now, run) {
-              if (running !== me) return;
-              const follow = at >= frames.length - 1 || now.length === 1;
-              frames = [...now];
-              past = run;
-              if (Graph.finished(g, run)) {
-                running = null;
-                $("launch").textContent = "Run";
-              }
-              if (follow) at = frames.length - 1;
-              stop();
-              draw(follow ? "last" : false).then(out);
-            },
-          });
-          me.stop = live.stop;
-        }
-        function halt() {
-          if (!running) return;
-          running.stop?.();
-          running = null;
-          $("launch").textContent = "Run";
-          $("note").textContent = "Stopped";
-          frames.at(-1).note = "Stopped";
-          stop();
-        }
-        function choose(n) {
-          if (mine().includes(n)) {
-            only = only === n ? "" : n;
-            $("mock").hidden = true;
-            return lines();
-          }
-          picked = n;
-          $("mock").hidden = false;
-          $("mock").firstChild.textContent = `How ${n} ends`;
-          $("reply").value = answers[n] || "";
-          $("picks").innerHTML = [...new Set(["0", "1", ...Graph.choices(g, n).map(String)])]
-            .map((w) => `<button type="button">${esc(w)}</button>`)
-            .join("");
-          help();
-        }
-        function help(bad) {
-          $("mockhelp").className = bad ? "bad" : "";
-          $("mockhelp").textContent =
-            bad ||
-            `An exit code: 0 passes, anything else fails. Commas give one per run, and the last one repeats`;
-        }
-        function reply(text) {
-          try {
-            Graph.read(text);
-          } catch (e) {
-            return help(e.message);
-          }
-          text.trim() ? (answers[picked] = text.trim()) : delete answers[picked];
-          $("reply").value = text;
-          help();
-          restart(true);
-          store();
-        }
-        const node = (n) =>
-          svg?.querySelector(`.node[data-ast="n:${n}"], .node[data-ast="n:${n}_"]`);
-        function show(live) {
-          if (!g || !frames.length) return;
-          const f = frames[at],
-            q = ask(f);
-          if (svg) {
-            if (!live) svg.setCurrentTime(at + 0.97);
-            for (const n of g.tasks) {
-              const t = node(n);
-              t?.classList.toggle("dim", !!q && !q.includes(n));
-              t?.setAttribute(
-                "aria-label",
-                `${n}, ${f.state[n]}${answers[n] ? ", set to " + answers[n] : ""}`,
-              );
-            }
-            for (const e of svg.querySelectorAll(".edge")) {
-              const ends = e.dataset.ast.slice(2).split(">");
-              e.classList.toggle(
-                "dim",
-                !!q && !ends.every((x) => q.includes(x) || q.includes(x.slice(0, -1))),
-              );
-            }
-          }
-          $("note").textContent = f.note;
-          $("note").className = f.bad ? "bad" : "";
-          $("at").max = frames.length - 1;
-          $("at").value = at;
-          $("back").disabled = at === 0;
-          $("next").disabled = at === frames.length - 1;
-          $("log").innerHTML = frames
-            .slice(0, at + 1)
-            .flatMap((x, i) =>
-              x.log.map((l, k) => `<li><span>${k ? "" : i + 1}</span><span>${esc(l)}</span></li>`),
-            )
-            .join("");
-          $("log").scrollTop = 1e6;
-        }
-        function ask(f) {
-          const s = $("ask").value.trim(),
-            a = $("answer");
-          a.className = "";
-          if (!s) {
-            a.textContent = "The jobs it's about light up, and the answer follows the run.";
-            return null;
-          }
-          try {
-            const v = Graph.query(g, s, f.codes);
-            const said = (n) => {
-              if (!n)
-                return f.codes[""] === undefined
-                  ? "the graph isn't over"
-                  : `the graph ended with ${f.codes[""]}`;
-              return `${n} ${f.state[n] === "waiting" ? "hasn't run" : f.state[n] === "running" ? "is running" : f.state[n] === "backoff" ? `is waiting ${f.wait[n]}` : f.state[n] + "ed"}${f.codes[n] ? ` with exit ${f.codes[n]}` : ""}`;
-            };
-            a.textContent =
-              "yes" in v
-                ? `${v.yes ? "Yes" : "No"}: ${v.jobs.map(said).join(", ")}`
-                : v.jobs.length
-                  ? `${v.jobs.length} ${v.jobs.length === 1 ? "job" : "jobs"}: ${v.jobs.join(", ")}`
-                  : "None";
-            return v.jobs.includes("") ? null : v.jobs;
-          } catch (e) {
-            a.className = "bad";
-            a.textContent = e.message;
-            return null;
-          }
-        }
-        const ABOUT = {
-          mermaid:
-            "The whole run. Mermaid 13 with the extension plays all of it; without the extension you still get the moving dots.",
-          svg: "Save as run.svg. It plays anywhere an image can go.",
-          extension: "Save as mermaid-run.js, then: await mermaid.registerPlugins([MermaidRun])",
-        };
-        async function out() {
-          if (!extension && kind === "extension")
-            try {
-              extension = await (await fetch("mermaid-run.js")).text();
-            } catch {
-              extension = "";
-            }
-          let t = "";
-          try {
-            t =
-              kind === "mermaid"
-                ? chartText()
-                : kind === "svg"
-                  ? svgText
-                  : extension || "Couldn't load the file.";
-          } catch (e) {
-            t = "Can't export this: " + e.message;
-          }
-          $("out").textContent = t;
-          $("about").textContent = ABOUT[kind];
-          document
-            .querySelectorAll("[data-k]")
-            .forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === kind));
-        }
-        function stop() {
-          cancelAnimationFrame(playing);
-          playing = 0;
-          stepping = false;
-          svg?.pauseAnimations();
-          $("go").textContent = at === frames.length - 1 && frames.length > 1 ? "Replay" : "Play";
-          $("go").disabled = frames.length < 2 || !!running;
-        }
-        // Plays just the change into this step, then rests there.
-        function glide() {
-          if (!svg || matchMedia("(prefers-reduced-motion:reduce)").matches) return show();
-          const mine = svg,
-            end = at + 0.97;
-          svg.setCurrentTime(at);
-          svg.unpauseAnimations();
-          show(true);
-          stepping = true;
-          const tick = () => {
-            if (svg !== mine || svg.getCurrentTime() >= end) {
-              stop();
-              return show();
-            }
-            playing = requestAnimationFrame(tick);
-          };
-          playing = requestAnimationFrame(tick);
-        }
-        function play() {
-          if (!svg) return;
-          stop();
-          if (at >= frames.length - 1) at = 0;
-          svg.setCurrentTime(at);
-          svg.unpauseAnimations();
-          $("go").textContent = "Pause";
-          show(true);
-          const tick = () => {
-            const t = svg.getCurrentTime(),
-              k = Math.min(frames.length - 1, Math.floor(t));
-            if (k !== at) {
-              at = k;
-              show(true);
-            }
-            if (t >= frames.length - 0.03) {
-              at = frames.length - 1;
-              stop();
-              show();
-              return;
-            }
-            playing = requestAnimationFrame(tick);
-          };
-          playing = requestAnimationFrame(tick);
-        }
-        const codes = () =>
-          Object.fromEntries(
-            Object.entries(answers)
-              .filter(([n]) => g.tasks.includes(n))
-              .map(([n, a]) => [n, Graph.read(a)]),
-          );
-        function restart(auto) {
-          halt();
-          stop();
-          hint();
-          if (mine().length) {
-            past = Graph.fresh();
-            frames = [{ ...Play.frame(g, past), note: "Ready to run" }];
-            printed = [];
-            lines();
-            auto = false;
-          } else ({ frames, run: past } = Play.sim(g, codes()));
-          at = 0;
-          draw(auto).then(out);
-        }
-        const keep = () => ({
-          src: $("src").value,
-          code: $("code").value,
-          ask: $("ask").value,
-          answers,
-          v: 5,
-        });
-        const store = () => {
-          try {
-            localStorage.graphlang5 = JSON.stringify(keep());
-          } catch {}
-          window.claude?.hot?.snapshot?.(keep);
-        };
-        function load(auto) {
-          try {
-            const n = Graph.sketch($("src").value);
-            if (!n.tasks.length) throw Error("Add a line such as a >> b");
-            g = n;
-            $("err").textContent = "";
-            if (!g.tasks.includes(picked)) $("mock").hidden = true;
-            restart(auto);
-          } catch (e) {
-            $("err").textContent = e.message;
-          }
-          store();
-        }
-        function example(k, auto) {
-          const [s, qs, a, js] = EX[k];
-          $("pick").value = k;
-          $("src").value = s;
-          $("code").value = js || "";
-          tab("src");
-          $("ask").value = "";
-          answers = { ...a };
-          picked = "";
-          chips(qs);
-          load(auto);
-        }
-        function chips(qs) {
-          $("tries").innerHTML = qs.map((q) => `<button>${esc(q)}</button>`).join("");
-        }
-
-        function tab(f) {
-          for (const b of $("files").children) b.setAttribute("aria-pressed", b.dataset.f === f);
-          $("src").hidden = f !== "src";
-          $("code").hidden = f !== "code";
-        }
-        $("files").onclick = (e) => {
-          const f = e.target.dataset.f;
-          if (!f) return;
-          tab(f);
-          $(f).focus();
-        };
-        $("launch").onclick = () => (running ? halt() : launch());
-        $("everyone").onclick = () => {
-          only = "";
-          lines();
-        };
-        $("pick").onchange = (e) => example(e.target.value, true);
-        $("tries").onclick = (e) => {
-          if (e.target.tagName === "BUTTON") {
-            $("ask").value = e.target.textContent;
-            show(!!playing);
-          }
-        };
-        $("ask").oninput = () => {
-          show(!!playing);
-          window.claude?.hot?.snapshot?.(keep);
-        };
-        $("mock").onsubmit = (e) => {
-          e.preventDefault();
-          reply($("reply").value);
-        };
-        $("picks").onclick = (e) => {
-          if (e.target.tagName === "BUTTON") reply(e.target.textContent);
-        };
-        $("clear").onclick = () => {
-          $("ask").value = "";
-          show(!!playing);
-        };
-        let wait;
-        $("src").oninput = $("code").oninput = () => {
-          $("pick").value = "";
-          clearTimeout(wait);
-          wait = setTimeout(load, 350);
-          window.claude?.hot?.snapshot?.(keep);
-        };
-        $("go").onclick = () => (playing && !stepping ? (stop(), show()) : play());
-        $("next").onclick = () => {
-          if (at < frames.length - 1) at++;
-          stop();
-          glide();
-        };
-        $("back").onclick = () => {
-          stop();
-          if (at) at--;
-          show();
-          stop();
-        };
-        $("at").oninput = (e) => {
-          stop();
-          at = +e.target.value;
-          show();
-          stop();
-        };
-        document.querySelectorAll("[data-k]").forEach(
-          (b) =>
-            (b.onclick = () => {
-              kind = b.dataset.k;
-              out();
-            }),
-        );
-        $("copy").onclick = async () => {
-          let ok = true;
-          try {
-            await navigator.clipboard.writeText($("out").textContent);
-          } catch {
-            ok = false;
-            getSelection().selectAllChildren($("out"));
-          }
-          $("copy").textContent = ok ? "Copied" : "Selected";
-          setTimeout(() => ($("copy").textContent = "Copy"), 1500);
-        };
-        let width = 0;
-        const ro = new ResizeObserver(() => {
-          const w = $("chart").clientWidth;
-          if (width && g && w !== width) {
-            stop();
-            draw();
-          }
-          width = w;
-        });
-
-        // Examples as they were before, so a saved one opens in its new form.
-        const hash = (t) => [...t].reduce((x, c) => (x * 31 + c.charCodeAt()) % 4294967296, 0),
-          OLD = new Set([
-            180978535, 2093031625, 1318650419, 4086968576, 1225251494, 664550518, 4038642170,
-            1563959257, 3759132409, 1138095443, 3954061395, 1106632187, 1170087528, 2432522615,
-            1894863535, 272043788, 3915764416, 2807656984, 1537711764, 2475401288, 3725310029,
-            2738961275, 2744804017, 124292599, 3722889055, 2024299286, 1138095443,
-          ]);
-        function start(saved) {
-          if (saved?.v !== 5)
-            try {
-              saved = JSON.parse(localStorage.graphlang5 || localStorage.graphlang4);
-            } catch {}
-          // Before version 5 the language was different. Keep a program only if it still reads.
-          if (saved?.v !== 5)
-            try {
-              if (saved.v !== 4 || OLD.has(hash(saved.src))) saved = null;
-              else Graph.sketch(saved.src);
-            } catch {
-              saved = null;
-            }
-          const first = Object.keys(EX)[0],
-            known = Object.keys(EX).find(
-              (k) => EX[k][0] === saved?.src && (EX[k][3] || "") === (saved.code || ""),
-            );
-          if (saved?.src && !known) {
-            chips(EX[first][1]);
-            $("pick").value = "";
-            $("src").value = saved.src;
-            $("code").value = saved.code || "";
-            $("ask").value = saved.ask || "";
-            answers = saved.answers || {};
-            load(true);
-            if (!g) example(first, true);
-          } else example(known || first, true);
-          ro.observe($("chart"));
-        }
-        const hot = window.claude?.hot;
-        hot?.ready ? hot.ready(start) : start(hot?.data);
-      }
-    </script>
+      <details open>
+        <summary>Language guide</summary>
+        <div class="guide">
+          <p><code>a &gt;&gt; b</code>Reach b when a is true.</p>
+          <p>
+            <code>!a &gt;&gt; c</code>Reach c when a is false. An unanswered node matches neither
+            branch.
+          </p>
+          <p><code>a &gt;&gt; {b c}</code>Make both nodes available.</p>
+          <p><code>{a b} &gt;&gt; c</code>Require both. Separate arrows to c allow either.</p>
+          <p><code>!{a b} &gt;&gt; c</code>At least one is false.</p>
+          <p><code>{a b !c} &gt;= 2 &gt;&gt; d</code>Require at least two matching answers.</p>
+          <p>
+            <code>pair = a &gt;&gt; b</code>Enter at a. The name takes b’s answer if b is reached.
+          </p>
+          <p>
+            <code>.a &nbsp; a. &nbsp; :a &nbsp; a:</code>Find parents, children, ancestors or
+            descendants.
+          </p>
+          <p>
+            <code>{a !b}</code>Inspect this scenario or use Possible? to search the entire model.
+          </p>
+        </div>
+      </details>
+    </main>
+    <dialog id="modal">
+      <div class="row">
+        <div class="actions">
+          <button id="mmd">Mermaid</button><button id="als">Alloy 6</button>
+        </div>
+        <button id="close">Close</button>
+      </div>
+      <p class="pad" id="about"></p>
+      <pre tabindex="0" id="code"></pre>
+      <div class="pad actions">
+        <button id="copy">Copy</button><button class="primary" id="save">Download</button>
+      </div>
+    </dialog>
   </body>
 </html>

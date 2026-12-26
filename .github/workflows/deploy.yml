@@ -25,9 +25,15 @@ jobs:
       - run: bunx prettier --check . && bunx tsc -p .
       - run: bun test
       - run: bun run playground
+      - name: Version playground scripts so browsers refresh them with the page
+        working-directory: dist/pages
+        run: |
+          for script in app.js mermaid.min.js; do
+            sed -i "s|\"$script\"|\"$script?v=$GITHUB_SHA\"|g" index.html
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: playground
+          path: dist/pages
 
   deploy:
     # Pages needs a public repository on a free plan.

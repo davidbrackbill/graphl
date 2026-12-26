@@ -1,189 +1,99 @@
 # Graphl
 
-Describe a job as a graph, run it on one machine and watch it.
+Model a graph of Boolean decisions, draw it in Mermaid and check which combinations of answers are possible.
 
-```text
-// From ci.graph, with the commands omitted
-{ cron = "0 6 * * *" }
+[Open the playground](https://davidbrackbill.github.io/graphl/)
 
-fix = patch >> test >> review
-check_ci[1] >> fix >> merge
-! >> tell_me
-
-fix { tries = 3 }
+```graph
+build >> {lint test}
+{lint test} >> deploy
+!{lint test} >> revise
 ```
 
-![What happened in a run that went round three times](example-run.svg)
+Choose **Build checks** in the playground. Set `build` to true and `test` to false. You can now choose an answer for `revise`, even if `lint` is still unanswered.
 
-    bun install
-    bun src/cli.ts check ci.graph           validate without starting a run
-    bun src/cli.ts run check.graph           real: graphl's own types, tests and build
-    SCENARIO=always_rejected bun src/cli.ts run ci.graph
-    bun src/cli.ts chart ci.graph            what happened in each job, as Mermaid
-    bun src/cli.ts serve .                   the daemon: cron, watch, resume, and a page at http://localhost:4321
-    bun src/cli.ts help
-    bun test
+Try three queries.
 
-`bun run build` makes one file, `dist/grpl`, that needs nothing installed. The scripts in `tasks/`, which `ci.graph` uses,
-are pretend; set SCENARIO to healthy, fixed, tests_fail_once, rejected_once, long_road, always_rejected, tests_never_pass,
-risky, reviewer_crashes, merge_conflict, gh_down or patch_hangs.
+- `:deploy` highlights every ancestor of `deploy`.
+- `{deploy !test}` asks whether deploy is true and test is false in the current scenario.
+- Press **Possible?** on that condition to search across the whole model. This example makes it impossible.
 
-| File | What it does |
-|---|---|
-| `src/types.ts` | The shape of a graph and a run |
-| `src/parse.ts`, `load.ts`, `time.ts` | Text to graph |
-| `src/when.ts` | Whether the left of a line holds, and questions |
-| `src/step.ts` | Decides what happens next. Runs nothing itself |
-| `src/mermaid.ts`, `chart.ts`, `mermaid-run.js` | Charts and playback |
-| `src/run.ts`, `history.ts` | Carries out a run and writes it down |
-| `src/daemon.ts`, `page.html` | Stays on, and shows runs |
-
-The playground is in `playground/`, and uses the same engine. In its Code tab, a job runs the JavaScript function with its
-name, in a worker of its own. `bun run playground` builds what it needs; then open `playground/index.html` through any
-local web server. Every push to `main` puts it online at https://davidbrackbill.github.io/graphl/
+Now switch to **Either check**. It has the same ancestors, but separate arrows let either check enable deployment. Ask `{deploy !test}` again and choose **Show scenario** to see how it can happen.
 
 ## Language
 
+A node with no incoming arrows is ready immediately. Each ready node can answer true or false once. Until it answers, neither branch matches. Once a condition matches it stays matched. Multiple arrows into a node are alternatives. A graph has no overall verdict.
+
 | Write | Meaning |
 |---|---|
-| `a >> b` | When a passes, start b |
-| `!a >> b` | When a has failed for good, after its last try |
-| `a[3]`, `a[0 3]`, `a[]` | Catch 3, accept 0 or catch 3, or observe any exit |
-| `{a b} >> c` | When both have passed |
-| `!{a b} >> c` | As soon as one of them fails |
-| `{a[] b[]} >> c` | When both are over, either way |
-| `{a b c} > 1 >> d`, `!{a b c} > 1 >> d` | When more than one has passed; has failed. Also `>=` |
-| `a >> {b c}` | Start both |
-| `a >> 3` | The graph ends with 3 |
-| `[] >> a`, `! >> a`, `[3] >> a`, `>> a` | Once the whole graph is over; has failed; ended with 3; passed |
-| `work = a >> b` | A job made of jobs. Outside it, use only its name |
+| `a >> b` | b becomes ready when a is true |
+| `!a >> c` | c becomes ready when a is false |
+| `a >> {b c}` | Both b and c become ready |
+| `{a b} >> c` | Both must be true |
+| `{a !b} >> c` | a must be true and b false |
+| `!{a b} >> c` | At least one must be false |
+| `{a b c} >= 2 >> d` | At least two must be true. Equivalent to `> 1` |
+| `!{a b c} >= 2 >> d` | At least two must be false |
+| `// text` | Comment through the end of the line |
 
-Each line works alone: with `a >> c` and `b >> c`, the first to pass starts c. It doesn't run twice. Lines only go
-forward; to do something again, give it `tries`. A line ends where it ends, except inside `{ }`.
+Write `a >> b` and `!a >> b` on separate lines if either answer should enable b. A node that is never reached has no answer. Cycles and repeated names within a group are errors.
 
-## Validation and settings
+### Named chains
 
-Run `grpl check file.graph` to compile without creating a run or executing commands. The CLI and daemon
-use the same checks before launching any jobs. An invalid graph reports a line number and the CLI exits 2.
-Every executable job needs a nonblank command, including the jobs inside a named chain. Write `x = "true"` for an intentional no-op. Jobs with no incoming edges start immediately.
-A group can mention a given job only once per selector. Use `x[1 2]` for alternative exit codes.
-The playground uses `sketch()` for jobs implemented by simulations or JavaScript.
-
-Put graph settings in one optional unnamed block at the start. Choose at most one trigger, either
-`cron` or `watch`. Both start the entire graph. Move triggers from older job blocks here.
-The opening block can also set defaults for `tries`, `retry`, `backoff` and `timeout`.
-Each command can override those defaults in its own block. Named chains have separate retry budgets.
-They accept `tries`, `retry` and `backoff` and start over from the top.
-
-```text
-{
-  cron = "0 8 * * 1-5"
-  timeout = "30s"
-}
-
-{!scan@ scan} >> recovered
-scan[1] >> empty
-
-scan {
-  run = "grep -F TODO notes.md"
-  tries = 3
-  retry = [2 124]
-  backoff = "5s"
-}
-empty = "echo No open tasks"
-recovered = "echo Found tasks after the previous scan failed or found none"
+```graph
+checks = compile >> test
+approved >> checks >> publish
+!checks >> revise
 ```
 
-Here an empty list (exit 1) goes directly to `empty`. Only a read error (2) or timeout (124) gets another try.
+An arrow into `checks` enters at `compile`. The name `checks` takes the answer of the final stage, `test`. If `compile` is false, `test` stays unanswered and neither outgoing branch of `checks` matches. A final group is true when all members are true and false when any member is false.
 
-| Setting | Meaning |
+Chain names are derived nodes, shown with rounded ends and dashed inputs. Refer to a chain by name outside its definition. Queries can inspect its members directly. Chains are single-line and cannot nest.
+
+## Queries and diagrams
+
+| Query | Returns |
 |---|---|
-| `run = "command"` | The same as `test = "command"` |
-| `tries = 3` | Three goes in all. 1 unless you set it |
-| `retry = [2 124]` | Only retry these nonzero codes (1–255). Omit to retry all failures. The limit is still `tries` |
-| `backoff = "5m"` | Wait before each new try. `linear "1m"` waits 1m, 2m, 3m; `exponential "1m" "30m"` waits 1m, 2m, 4m, up to 30m |
-| `timeout = "10m"` | Ask it to stop after that, and make it stop 5s later. It ends with 124 |
-| `cron = "0 6 * * *"` | Opening block only. With `grpl serve`, a run at each time. After a gap, only the latest one missed |
-| `watch = "inbox/*.csv"` | Opening block only. With `grpl serve`, a run per new filename |
+| `.deploy` | Immediate predecessors |
+| `build.` | Immediate successors |
+| `:deploy` | All ancestors |
+| `build:` | All descendants |
+| Any condition from the left of an arrow | Whether the current answers match |
 
-Watched files are treated as immutable. The key is the path relative to the graph directory, stored as
-`RUN_FOR`. Replacing a file under the same name does not trigger another run, even after failure or
-a daemon restart, while history is retained. Finish writing under a temporary name, then rename it to a
-fresh matching name. Use `again` to retry a failed run.
+Click a diagram node to highlight its ancestors. **Save SVG** saves the picture. **Export** offers Mermaid source with the current highlights or an Alloy 6 model. **Copy link** includes the graph, query and scenario in the URL fragment.
 
-## Run history
+**Possible?** searches for a scenario matching a Boolean condition. Each reachable node can independently answer either way. Because answers are permanent and the graph is acyclic, exploring in topological order covers every possible combination. The search stops after 10,000 partial assignments and reports a limit if the question is still open.
 
-| Question | Meaning |
-|---|---|
-| `grpl history ci.graph` | List runs and their numbers |
-| `grpl ask ci.graph 'test@'` | Did test pass in the latest completed run? |
-| `grpl ask ci.graph '{!test@prev test@}'` | Did test go from failing to passing? |
-| `grpl ask ci.graph 'test[124]@3'` | Did test time out or otherwise return 124 in run 3? |
-| `grpl ask ci.graph '!@'` | Did the last completed graph fail, including its final handlers? |
+For a separate check, enter a condition and export **Alloy 6**. Open the file in [Alloy](https://alloytools.org/) and execute `possible`. An instance gives a complete scenario that satisfies the condition. The `reach_*` commands ask if individual nodes can receive either answer. The export models the whole graph, independent of your selected answers. It describes final assignments, without timing or execution order.
 
-Use `@` (also written `@last`) for the most recent completed run and `@prev` for the one before it, in run-number order.
-`@3` selects absolute run 3. Stopped and unfinished runs are skipped. Completed simulations count.
-A missing result matches nothing, even `!x@` or `x[]@`. Questions return 0 for yes, 1 for no
-and 2 for errors, including an empty run list. In `ask`, `--for` filters the history before selection.
+## Local use
 
-In a graph, history references are read-only inputs on the left of a top-level arrow. The runner saves
-their values from the graph's completed runs before it starts the new run, regardless of `RUN_FOR`.
-They stay fixed on `resume` and `again`. A past failure can trigger a job without failing today's run.
-Historical jobs must exist in the current graph. Run history requires the CLI.
+Install [Bun](https://bun.sh/) and run `bun install --frozen-lockfile`. Use `bun run build` for the standalone CLI.
 
-`resume` and `again` retain simulations supplied with `--set`. Supply a new `--set` to change a simulated
-outcome. Start a fresh run to return to live commands. These commands reject a changed graph file or a
-legacy run without a source hash. The check covers the graph text only. Referenced scripts and inputs
-can still change.
-
-## How a graph ends
-
-An explicit exit code catches the matching failure when its edge fires. The original result is still
-visible to other conditions, logs and queries. A catch does not need a trailing `>> 0`.
-
-```text
-python = changed_python[1] >> test_python
-js = changed_js[1] >> test_js
-{python js} >> deploy
+```sh
+dist/grpl check ci.graph
+dist/grpl ask ci.graph ':deploy'
+dist/grpl possible ci.graph '{deploy !test}'
+dist/grpl chart ci.graph ':deploy' > diagram.mmd
+dist/grpl alloy ci.graph '{deploy !test}' > model.als
 ```
 
-Here each detector returns 0 for no changes, 1 for changes, or another code for an error.
-With no changes the chain passes immediately. With changes the test decides the result.
-If the test fails with 7, the chain returns 7.
+The playground and CLI use the same TypeScript library.
 
-| Edge | Effect |
-|---|---|
-| `fetch[124] >> recover` | Catch 124. A failure in recover still counts. |
-| `fetch[124] >> report >> 124` | Catch 124 and raise it again if report passes. |
-| `fetch[124] >> 3` | Translate 124 to 3. |
-| `!fetch >> notify` or `fetch[] >> log` | Observe the result without catching it. |
-| `!fetch >> recover >> 0` | Resolve the failure only if recover passes. |
+```ts
+import { load, evaluate, query, mermaid } from "./src/index.ts"
 
-A join such as `{a[1] b} >> c` catches 1 only if it starts c. If b fails or another line already
-started c, the join catches nothing. A quorum catches only explicit matches present when it fires.
-Retries run before matching. Queries and historical references never catch a current failure.
+const graph = load("weekend >> relax\n!weekend >> work")
+const state = evaluate(graph, { weekend: false })
+console.log(state.ready) // ["work"]
+const { nodes } = query(graph, ":work", state.values)
+console.log(mermaid(graph, state, nodes))
+```
 
-A graph, or a named chain, ends with the first of these:
+Run `bun test` and `bun run types` to check changes. Build the playground with `bun run playground` and serve `dist/pages` with any static server.
 
-1. A number other than 0 that a line reached
-2. The code of the first unhandled failure. A numeric ending covers the failures that led to it
-3. 0
+## Migrating from the runner
 
-Whole-graph handlers all see the same main result. `[3] >> recover` catches a main result of 3.
-`! >> notify` and `[] >> cleanup` observe it. A numeric ending in a handler overrides the main result.
-Otherwise a handler's failure counts if the main result passed or was caught.
+The [last runner revision](https://github.com/davidbrackbill/graphl/tree/47656c6a72f804ac785f483733aef54cc8529c25) remains in Git history. Graphl 0.2 removes command execution, schedules, retry settings, history selectors, graph exit codes and catch handlers. Existing run files are left alone.
 
-`grpl` exits with the graph's code, so a graph can be a job in another: `release = "grpl run release.graph"`,
-then `release[3] >> open_ticket`. `grpl` itself uses 2 for a graph that never started, such as one with a mistake in
-it, and 130 when you stop it. A job that ends with 2 looks the same from outside.
-
-`grpl serve` runs one run of each graph at a time.
-
-## Jobs
-
-Exit code 0 is a pass; anything else is a fail. A job gets `JOB`, `TRY`, `TRIES`, `CHAIN_TRY` (which try the chain
-around it is on), `RUN_FOR` (what the run is for: a day, or a file) and `RUN_DIR`, which holds each job's latest output
-as `<job>.log`, and every run's as `<job>.1.log`, `<job>.2.log` and so on. Jobs can read each other's.
-
-Each run's folder also gets `run.mmd` and `run.svg`, which say what happened on every try of every job, and `replay.mmd`
-and `replay.svg`, which play it back. `run.mmd` is kept up to date while the run goes on.
+Remove command and configuration blocks. Replace numeric filters with named Boolean questions, for example `ci_broken >> fix`. If a check can also be unavailable, model availability as its own decision. Remove graph-wide handlers and express their conditions with explicit nodes.
