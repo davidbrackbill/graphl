@@ -59,19 +59,21 @@ export async function execute(
     const n = a.job;
     const job = g.jobs.get(n)!;
     const end = (code: number, said?: string) => {
-      delete run.pids[n];
-      Object.assign(a, { state: code ? "fail" : "pass", code, said, ended: Date.now() });
+      return { state: code ? "fail" : "pass", code, said, ended: Date.now() };
     };
     a.began = Date.now();
     await null;
     if (mocks[n]) return end(mocks[n][Math.min(a.n, mocks[n].length) - 1]);
-    if (!job.run) return end(0);
+    if (!job.run) throw Error(n + " has no command");
     const path = join(dir, `${n}.${a.n}.log`),
       logs = [createWriteStream(path), createWriteStream(join(dir, n + ".log"))];
-    const c = Bun.spawn(["/bin/sh", "-c", job.run], {
+    // A job must not produce side effects before recovery knows its process group.
+    // If the runner dies before saving, the pipe closes and read fails.
+    const gate = 'read -r ready && exec /bin/sh -c "$1" </dev/null';
+    const c = Bun.spawn(["/bin/sh", "-c", gate, "grpl", job.run], {
       cwd: here,
       detached: true,
-      stdin: "ignore",
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       env: {
@@ -91,7 +93,12 @@ export async function execute(
       force: Timer | undefined;
     live.add(me);
     run.pids[n] = me;
-    save(run);
+    try {
+      save(run);
+      c.stdin.write("start\n");
+    } finally {
+      c.stdin.end();
+    }
     const clock =
       job.timeout === undefined
         ? undefined
@@ -130,7 +137,10 @@ export async function execute(
     const code = c.signalCode
       ? 128 + (constants.signals[c.signalCode as NodeJS.Signals] ?? 0)
       : c.exitCode!;
-    end(code, c.signalCode ? `stopped by ${c.signalCode}` : (code && trouble) || last || undefined);
+    return end(
+      code,
+      c.signalCode ? `stopped by ${c.signalCode}` : (code && trouble) || last || undefined,
+    );
   }
 
   // Jobs end in their own time. Each one moves the run on.
@@ -147,7 +157,10 @@ export async function execute(
           });
         } else
           work(a)
-            .then(() => {
+            .then((outcome) => {
+              // Commit the result and decide on retries in the same turn.
+              delete run.pids[a.job];
+              Object.assign(a, outcome);
               open--;
               move([a], []);
             })

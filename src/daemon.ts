@@ -64,7 +64,10 @@ export function serve(where: string, port: number) {
     return readdirSync(dir)
       .filter((x) => re.test(x))
       .map((x) => join(dir, x))
-      .filter((x) => Date.now() - statSync(x).mtimeMs > 1000)
+      .filter((x) => {
+        const stat = statSync(x);
+        return stat.isFile() && Date.now() - stat.mtimeMs > 1000;
+      })
       .map((x) => relative(root, x))
       .sort(); // still being written? leave it a moment
   }
@@ -74,32 +77,30 @@ export function serve(where: string, port: number) {
       const g = open(f);
       if (!g || busy.get(f)?.exitCode === null) continue;
       const all = every(join(root, f)),
-        runs = past(join(root, f));
+        runs = all.filter((r) => r.progress?.reached);
       if (runs.some(going)) continue;
       const known = new Set(all.map((r) => r.for)),
-        fresh = (command: string, what: string) => {
-          const k = `${f} ${command} ${what}`;
+        fresh = (command: string, what: string, key = what) => {
+          const k = `${f} ${command} ${key}`;
           if (asked.has(k)) return false;
           asked.add(k);
-          begin(command, f, what.split("\n")[0]);
+          begin(command, f, what);
           return true;
         };
       const cut = runs.find(
         (r) =>
           !r.done && Date.now() - r.started > 3000 && !asked.has(`${f} resume ${r.for}\n${r.dir}`),
       );
-      if (cut && fresh("resume", `${cut.for}\n${cut.dir}`)) continue;
-      const jobs = [...g.jobs.values()],
-        file = jobs
-          .flatMap((j) => (j.watch ? found(j.watch) : []))
-          .find((x) => !known.has(x) && !asked.has(`${f} run ${x}`));
+      if (cut && fresh("resume", cut.for, `${cut.for}\n${cut.dir}`)) continue;
+      const { watch, cron: schedule } = g.settings;
+      const file = watch && found(watch).find((x) => !known.has(x) && !asked.has(`${f} run ${x}`));
       if (file && fresh("run", file)) continue;
-      const crons = jobs.flatMap((j) => (j.cron ? [cron(j.cron)] : []));
+      if (!schedule) continue;
+      const matches = cron(schedule);
       let last = 0,
         t = Math.max(looked.get(f) ?? all.at(-1)?.started ?? began, Date.now() - 40 * DAY);
-      if (crons.length)
-        for (t = Math.floor(t / 6e4) * 6e4 + 6e4; t <= Date.now(); t += 6e4)
-          if (crons.some((c) => c(new Date(t)))) last = t;
+      for (t = Math.floor(t / 6e4) * 6e4 + 6e4; t <= Date.now(); t += 6e4)
+        if (matches(new Date(t))) last = t;
       looked.set(f, Date.now());
       if (last && !known.has(minute(new Date(last)))) fresh("run", minute(new Date(last))); // after a gap, only the latest time missed
     }

@@ -24,7 +24,12 @@ export interface Answer {
   because?: string[];
 }
 /** The left of an arrow is answered yes or no. a. .a a: and :a are answered with jobs. */
-export function query(g: Graph, src: string, codes: Codes): Answer {
+export function query(
+  g: Graph,
+  src: string,
+  codes: Codes,
+  history?: (ref: string) => number | undefined,
+): Answer {
   const s = src.trim();
   const known = (n: string) => {
     if (n && !g.jobs.has(n)) throw Error(`There's no job called ${n}`);
@@ -50,8 +55,16 @@ export function query(g: Graph, src: string, codes: Codes): Answer {
   } catch (x) {
     throw Error((x as Error).message.replace(/^Line \d+: /, ""));
   }
-  jobsIn(w).forEach(known);
-  const because = holds(w, codes);
+  const answers = { ...codes };
+  for (const ref of jobsIn(w)) {
+    const [name, selector] = ref.split("@");
+    known(name);
+    if (selector) {
+      if (!history) throw Error("Use grpl ask to query run history");
+      answers[ref] = history(ref);
+    }
+  }
+  const because = holds(w, answers);
   return { jobs: jobsIn(w), yes: !!because, because: because || [] };
 }
 

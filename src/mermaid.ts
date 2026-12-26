@@ -31,8 +31,12 @@ export const tries = (p: Progress, n: string) => p.attempts.filter((a) => a.job 
 export function mermaid(g: Graph, p?: Progress, { detail = false, replay = true } = {}): string {
   const taken =
     /^(end|graph|flowchart|subgraph|style|linkStyle|class|classDef|click|default|direction|call|href|[ox])$/i;
-  const id = (n: string) =>
-    !n ? "whole_graph" : /^\d/.test(n) ? `ends_${n}` : taken.test(n) ? n + "_" : n;
+  function id(n: string) {
+    if (n.includes("@")) return "history__" + n.replace("@", "__");
+    if (!n) return "whole_graph";
+    if (/^\d/.test(n)) return "ends_" + n;
+    return taken.test(n) ? n + "_" : n;
+  }
   const chains = g.tasks.filter((n) => g.jobs.get(n)!.holds);
   const jobs = g.tasks.filter((n) => !g.jobs.get(n)!.holds);
   // Trying a chain again clears its jobs, but here a job keeps the look of the last thing that happened to it.
@@ -92,6 +96,11 @@ export function mermaid(g: Graph, p?: Progress, { detail = false, replay = true 
         ]
       : []),
     detail ? "flowchart TB" : "flowchart LR",
+    ...g.history.map((n) => {
+      const code = p?.history?.[n];
+      const status = code === undefined ? "no result" : "exit " + code;
+      return `  ${id(n)}(["${n}${p ? "<br/>" + status : ""}"])`;
+    }),
     ...chains.flatMap((n) => [
       `  subgraph ${id(n)}["${title(n)}"]`,
       ...g.jobs.get(n)!.holds!.map((m) => "  " + node(m)),

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fresh } from "./step.ts";
+import { current, fresh } from "./step.ts";
 import type { Progress } from "./types.ts";
 
 export interface Process {
@@ -26,6 +26,8 @@ export interface Run {
   /** The exit code it ended with. */
   code?: number;
   progress: Progress;
+  sourceHash?: string;
+  mocks?: Record<string, number[]>;
   pids: Record<string, Process>;
   runner?: Process;
 }
@@ -48,7 +50,15 @@ export const stop = (p: Process, signal: NodeJS.Signals = "SIGKILL") => {
 
 export const folder = (file: string) =>
   join(dirname(resolve(file)), "runs", basename(file, ".graph"));
-export const going = (r: Run) => !r.done && alive(r.runner);
+/** An unreaped runner still has a start time but cannot advance a run. */
+export function going(r: Run): boolean {
+  if (r.done || !r.runner?.born) return false;
+  const p = Bun.spawnSync(["ps", "-o", "stat=", "-o", "lstart=", "-p", String(r.runner.pid)], {
+    stderr: "ignore",
+  });
+  const row = p.stdout.toString().trim();
+  return p.success && !row.startsWith("Z") && row.replace(/^\S+\s+/, "") === r.runner.born;
+}
 export function write(path: string, what: string) {
   writeFileSync(path + ".tmp", what);
   renameSync(path + ".tmp", path);
@@ -70,7 +80,28 @@ export function every(file: string): Run[] {
     .sort((a, b) => a.n - b.n);
 }
 export const past = (file: string) => every(file).filter((r) => r.progress?.reached);
-export function create(file: string, what = day(new Date())): Run {
+/** @last and @prev skip unfinished and stopped runs. @N is an absolute run number. */
+export function historyReader(runs: Run[]) {
+  const done = runs.filter((r) => r.progress?.reached && (r.done === "pass" || r.done === "fail"));
+  return (ref: string) => {
+    const [name, which] = ref.split("@");
+    const run =
+      which === "last"
+        ? done.at(-1)
+        : which === "prev"
+          ? done.at(-2)
+          : done.find((r) => r.n === Number(which));
+    const attempt = run && name ? current(run.progress, name) : undefined;
+    return { run, attempt, code: name ? attempt?.code : run?.code };
+  };
+}
+
+export function create(file: string, what = day(new Date()), references: string[] = []): Run {
+  const runs = every(file);
+  const read = historyReader(runs);
+  const progress = fresh();
+  if (references.length)
+    progress.history = Object.fromEntries(references.map((ref) => [ref, read(ref).code]));
   const dir = join(
     folder(file),
     new Date().toISOString().replace(/[:.]/g, "-") + "-" + process.pid,
@@ -78,11 +109,11 @@ export function create(file: string, what = day(new Date())): Run {
   mkdirSync(dir, { recursive: true });
   return {
     dir,
-    n: (every(file).at(-1)?.n || 0) + 1,
+    n: (runs.at(-1)?.n || 0) + 1,
     for: what,
     started: Date.now(),
     done: "",
-    progress: fresh(),
+    progress,
     pids: {},
   };
 }

@@ -678,7 +678,7 @@ function celebrate({ guess }) {
             `// Each job has a worker of its own, so they really run at once
 split >> {low mid high} >> add
 split >> stuck
-stuck[124] >> gave_up >> 0
+stuck[124] >> gave_up
 
 stuck { timeout = "2s" }`,
             ["{low mid high}", "stuck[124]", "add"],
@@ -723,7 +723,7 @@ function gave_up({ stuck }) {
           "Fix a broken build": [
             `// A name makes several jobs into one, so they can be tried again together
 fix = patch >> test >> review
-check_ci[1] >> fix >> merge >> 0
+check_ci[1] >> fix >> merge
 ! >> tell_me
 
 fix { tries = 3 }`,
@@ -732,7 +732,7 @@ fix { tries = 3 }`,
           ],
           "Give up after three tries": [
             `fix = patch >> test
-check_ci[1] >> fix >> merge >> 0
+check_ci[1] >> fix >> merge
 ! >> tell_me
 
 fix { tries = 3 }`,
@@ -758,7 +758,7 @@ fetch {
 // The graph ends with 3 if it had to roll back
 !deploy >> rollback >> 3
 
-[3] >> open_ticket
+[3] >> open_ticket >> 3
 >> announce`,
             ["deploy", "[3]", "[]"],
             { deploy: "1" },
@@ -785,9 +785,9 @@ work { tries = 2 }`,
             `// sort exits 10 for a bug, 11 for a question,
 // 12 for spam and 13 for a duplicate
 ticket >> sort
-sort[10] >> fix >> 0
-sort[11] >> reply >> 0
-sort[12 13] >> close >> 0`,
+sort[10] >> fix
+sort[11] >> reply
+sort[12 13] >> close`,
             ["sort[10]", "sort[12 13]", "sort.", ".close"],
             { sort: "10" },
           ],
@@ -803,7 +803,7 @@ build >> {ann bob cy} > 1 >> publish
             `// coverage exits 3 when it's under 80%
 build >> coverage
 coverage[0 3] >> release
-coverage[3] >> ticket >> 0`,
+coverage[3] >> ticket`,
             ["coverage[3]", "coverage[0 3]", "coverage."],
             { coverage: "3" },
           ],
@@ -821,7 +821,10 @@ test >> deploy
           ["Lines"],
           ["a >> b", "When a passes, start b"],
           ["!a >> b", "When a has failed for good"],
-          ["a[3]   a[0 3]   a[]", "Ended with 3; with 0 or 3; with anything"],
+          [
+            "a[3]   a[0 3]   a[]",
+            "An explicit match catches the code when the edge fires. Empty brackets only observe.",
+          ],
           ["{a b} >> c", "When both have passed"],
           ["!{a b} >> c", "As soon as one of them fails"],
           ["{a[] b[]} >> c", "When both are over, either way"],
@@ -838,6 +841,7 @@ test >> deploy
           ["[] >> a", "Once everything else is over"],
           ["! >> a   [3] >> a   >> a", "The same, but only if it failed, ended with 3, or passed"],
           ["!a >> b >> 3", "If this line gets that far, the graph ends with 3 instead of a's code"],
+          ["a[3] >> b >> 3", "Catch 3 and raise it again if b passes"],
           ["!a >> b >> 0", "The failure is dealt with"],
           ["Names"],
           ["work = a >> b", "A job made of jobs. Outside it, use only its name"],
@@ -851,6 +855,7 @@ test >> deploy
           ['import x from\n  "https://esm.sh/x"', "Libraries work too, at the top of the code"],
           ["Settings"],
           ['a = "make a"', "The command. This page can't run it, so it pretends"],
+          ["retry = [1 124]", "Only retry these exit codes, up to tries"],
           ["tries = 3", "Three goes in all. 1 unless you set it"],
           [
             'backoff = "5m"\nbackoff = linear "1m"\nbackoff = exponential "1m"',
@@ -858,8 +863,8 @@ test >> deploy
           ],
           ['timeout = "10m"', "The runner stops the job after that, with exit code 124"],
           [
-            'cron = "0 6 * * *"\nwatch = "inbox/*.csv"',
-            "With grpl serve: a run at each time, or for each new file",
+            '{ cron = "0 6 * * *" }\n{ watch = "inbox/*.csv" }',
+            "Choose one trigger in an opening block. Each filename triggers once. History with @ needs the CLI.",
           ],
           ["How a graph ends"],
           ["0", "Nothing failed, or a line that ends with 0 dealt with it"],
@@ -1256,7 +1261,7 @@ test >> deploy
         };
         function load(auto) {
           try {
-            const n = Graph.load($("src").value);
+            const n = Graph.sketch($("src").value);
             if (!n.tasks.length) throw Error("Add a line such as a >> b");
             g = n;
             $("err").textContent = "";
@@ -1391,7 +1396,7 @@ test >> deploy
           if (saved?.v !== 5)
             try {
               if (saved.v !== 4 || OLD.has(hash(saved.src))) saved = null;
-              else Graph.load(saved.src);
+              else Graph.sketch(saved.src);
             } catch {
               saved = null;
             }

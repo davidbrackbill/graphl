@@ -1,12 +1,11 @@
 // Every day: if CI is broken, patch it, test it, review it and merge it. Three goes at most
+{ cron = "0 6 * * *" }
+
 fix = patch >> test >> review
-check_ci[1] >> fix >> merge >> 0
+check_ci[1] >> fix >> merge
 ! >> tell_me
 
-check_ci {
-  run = "python3 tasks/check_ci.py"
-  cron = "0 6 * * *"
-}
+check_ci = "python3 tasks/check_ci.py"
 fix {
   tries = 3
   backoff = exponential "0.3s"

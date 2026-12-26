@@ -4,6 +4,7 @@ export interface Token {
   t: string;
   v?: string | number;
   line: number;
+  attached?: boolean;
 }
 export const bad = (k: { line: number }, m: string): never => {
   throw Error(`Line ${k.line}: ${m}`);
@@ -21,7 +22,7 @@ const GONE: Record<string, string> = {
 
 export function lex(src: string): Token[] {
   const re =
-    /\/\/[^\n]*|[ \t\r]+|(\n)|("(?:[^"\\\n]|\\.)*")|(\d+(?!\w))|([A-Za-z_]\w*)|(>>|>=|[>!{}[\]=.,:])/gy;
+    /\/\/[^\n]*|[ \t\r]+|(\n)|("(?:[^"\\\n]|\\.)*")|(\d+(?!\w))|([A-Za-z_]\w*)|(>>|>=|@\w*|[>!{}[\]=.,:])/gy;
   const out: Token[] = [];
   let line = 1;
   let depth = 0;
@@ -40,7 +41,18 @@ export function lex(src: string): Token[] {
       }
     } else if (number) out.push({ t: "number", v: +number, line });
     else if (name) out.push({ t: "name", v: name, line });
-    else if (op) {
+    else if (op?.startsWith("@")) {
+      // In {a@ b}, b is a separate job. In {a @}, @ refers to the whole previous graph.
+      const v = op.slice(1) || "last";
+      if (v !== "last" && v !== "prev" && !(/^\d+$/.test(v) && Number.isSafeInteger(+v) && +v > 0))
+        bad({ line }, "Use @last, @, @prev or a run number such as @3");
+      out.push({
+        t: "@",
+        v: /^\d+$/.test(v) ? +v : v,
+        line,
+        attached: /[\w\]]/.test(src[m.index - 1] ?? ""),
+      });
+    } else if (op) {
       if ("{[".includes(op)) depth++;
       if ("}]".includes(op)) depth = Math.max(0, depth - 1);
       out.push({ t: op, line });
@@ -65,8 +77,9 @@ export function parser(toks: Token[]) {
     if (no && at("!")) bad(here(), "One ! is enough");
     if (at("number")) bad(here(), "A number can only end a line, as in a >> 3");
     const name = take("name");
-    if (!name && !no && !at("[")) bad(here(), `Expected a job's name, not ${shown()}`);
-    const job = String(name?.v ?? "");
+    if (!name && !no && !at("[") && !at("@")) bad(here(), `Expected a job's name, not ${shown()}`);
+    let job = String(name?.v ?? "");
+    if (at("@") && (!name || here().attached)) job += "@" + take("@")!.v;
     if (!take("[")) return { job, codes: [0], not: no };
     if (no) bad(here(), `Use ! or [ ], not both. !${job} is any code but 0`);
     const codes: number[] = [];
@@ -74,6 +87,7 @@ export function parser(toks: Token[]) {
       if (at("name")) bad(here(), "[ ] only holds exit codes, such as [3] or [0 3]");
       codes.push(code(need("number", "Expected an exit code or ]")));
     }
+    if (!job.includes("@") && at("@") && here().attached) job += "@" + take("@")!.v;
     return { job, codes, not: !codes.length };
   }
   const code = (k: Token) => (+k.v! > 255 ? bad(k, "An exit code is 0 to 255") : +k.v!);
@@ -91,6 +105,8 @@ export function parser(toks: Token[]) {
       if (at(",")) bad(here(), "Inside { }, put just a space between jobs");
       const start = here();
       const x = term();
+      if (terms.some((t) => t.job === x.job))
+        bad(start, x.job + " appears twice in this group. Count each job once");
       if (!x.job) bad(start, "A group needs the names of jobs");
       if (no && (x.not || x.codes.join() !== "0")) bad(start, "Inside !{ }, use plain names");
       terms.push(no ? { ...x, not: true } : x);
